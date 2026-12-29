@@ -1,0 +1,223 @@
+
+.application.animation-control,
+.application.animation-control :is(button, a.button, input, select, textarea) {
+  --button-focus-outline-color: transparent;
+  --input-focus-outline-color: var(--ac-gold-hi);
+  --button-hover-background-color: rgba(159, 146, 117, 0.22);
+  --button-hover-text-color: var(--ac-strong);
+  --button-hover-border-color: var(--ac-gold);
+  --color-shadow-primary: var(--ac-gold);
+  --color-scrollbar: var(--ac-gold);
+  --input-box-shadow: none;
+}
+
+.application.animation-control :is(button, a, summary, [role="button"], [role="tab"], [role="menuitem"], [role="menuitemradio"], [tabindex]):focus-visible {
+  outline: 2px solid var(--ac-gold-hi);
+  outline-offset: 1px;
+}
+
+.application.animation-control :is(button, input, select, textarea):disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.application.animation-control .window-content :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), select, textarea):focus {
+  outline: none;
+  border-color: var(--ac-gold-hi);
+  box-shadow: 0 0 6px var(--ac-gold);
+}
+
+.application.animation-control .window-content textarea {
+  font-family: inherit;
+}
+
+.application.animation-control a:hover {
+  text-shadow: 0 0 8px var(--ac-gold);
+}
+
+.application.animation-control input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-grid;
+  place-content: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  border: 1px solid var(--ac-gold);
+  border-radius: 3px;
+  background: var(--ac-input);
+  cursor: pointer;
+}
+
+.application.animation-control input[type="checkbox"]::before,
+.application.animation-control input[type="checkbox"]:checked::before {
+  content: none;
+}
+
+.application.animation-control input[type="checkbox"]:checked {
+  border-color: var(--ac-gold-hi);
+  background: var(--ac-gold-fill);
+}
+
+.application.animation-control input[type="checkbox"]:checked::after {
+  content: "\f00c";
+  width: auto;
+  height: auto;
+  font-family: var(--font-awesome, "Font Awesome 6 Pro");
+  font-size: 12px;
+  font-weight: 900;
+  line-height: 1;
+  color: var(--ac-ink);
+}
+
+.application.animation-control input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--ac-gold-hi);
+  outline-offset: 1px;
+  box-shadow: none;
+}
+
+.application.animation-control input[type="checkbox"]:disabled {
+  cursor: default;
+}
+
+body.ac-legacy-theme.theme-light .application.animation-control {
+  --background: var(--color-cool-5-90);
+  --color-text-primary: var(--color-light-2);
+  --color-header-background: rgba(0, 0, 0, 0.5);
+  --color-fieldset-border: var(--color-light-6);
+  --color-form-hint: var(--color-light-5);
+  --color-form-hint-hover: var(--color-light-4);
+  --color-form-label: var(--color-light-4);
+  --color-form-label-hover: var(--color-light-2);
+  --color-select-option-bg: transparent;
+}
+
+body.ac-legacy-theme.theme-light .application.animation-control :is(input, select) {
+  --input-background-color: var(--color-cool-4);
+  --input-border-color: transparent;
+  --input-text-color: var(--color-light-3);
+  --input-placeholder-color: var(--color-light-4);
+}
+
+body.ac-legacy-theme.theme-light .application.animation-control .window-content :is(a.button, button) {
+  --button-background-color: var(--color-cool-5-50);
+  --button-border-color: var(--color-light-5);
+  --button-text-color: var(--color-light-3);
+}
+
+body.ac-legacy-theme.theme-light .application.animation-control .window-content :is(a.button, button):disabled {
+  --button-background-color: var(--color-cool-5);
+  --button-border-color: transparent;
+  --button-text-color: var(--color-light-5);
+}
+
+body.ac-legacy-theme.theme-light .application.animation-control .window-resize-handle {
+  filter: invert(1);
+}
+
+:where(body.ac-legacy-theme .application.animation-control) {
+  line-height: 1.25;
+}
+
+body.ac-legacy-theme .application.animation-control,
+body.ac-legacy-theme .application.animation-control :is(button, a.button, input, select, textarea) {
+  --color-shadow-primary: transparent;
+}
+
+:where(body.ac-legacy-theme .application.animation-control) button {
+  width: auto;
+  height: var(--button-size, 2em);
+  min-height: var(--button-size, 2em);
+  margin: 0;
+  gap: 0.25rem;
+  font-weight: inherit;
+  line-height: normal;
+}
+
+:where(body.ac-legacy-theme .application.animation-control .standard-form) button {
+  --button-size: var(--input-height);
+}
+
+:where(body.ac-legacy-theme .application.animation-control .standard-form .form-footer) > button {
+  --button-size: calc(1.25 * var(--input-height));
+}
+
+:where(body.ac-legacy-theme .application.animation-control) .standard-form .form-footer > button {
+  min-width: auto;
+}
+
+body.ac-legacy-theme .application.animation-control {
+  color-scheme: dark;
+}
+
+:where(body.ac-legacy-theme .application.animation-control) input[type="file"] {
+  font: inherit;
+}
+
+:where(body.ac-legacy-theme) .application:where(.animation-control) textarea {
+  min-height: 60px;
+  line-height: inherit;
+}
+
+:where(body.ac-legacy-theme) .application:where(.animation-control) input[type="range"] {
+  --range-track-border-color: var(--input-border-color);
+  height: var(--input-height);
+  border-radius: 4px;
+}
+
+:where(body.ac-legacy-theme) .application:where(.animation-control) input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  background: var(--range-track-color);
+  border: 1px solid var(--range-track-border-color);
+  border-radius: 2px;
+  box-shadow: none;
+}
+
+:where(body.ac-legacy-theme) .application:where(.animation-control) input[type="range"]::-moz-range-track {
+  height: 4px;
+  background: var(--range-track-color);
+  border: 1px solid var(--range-track-border-color);
+  border-radius: 2px;
+  box-shadow: none;
+}
+
+:where(body.ac-legacy-theme) .application:where(.animation-control) input[type="range"]::-webkit-slider-thumb {
+  width: 12px;
+  height: 12px;
+  margin-top: -5px;
+  background: var(--range-thumb-background-color);
+  border: 1px solid var(--range-thumb-border-color);
+  border-radius: 4px;
+  box-shadow: none;
+}
+
+:where(body.ac-legacy-theme) .application:where(.animation-control) input[type="range"]::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  background: var(--range-thumb-background-color);
+  border: 1px solid var(--range-thumb-border-color);
+  border-radius: 4px;
+  box-shadow: none;
+}
+
+body.ac-legacy-theme .application.animation-control input[type="range"]:disabled {
+  filter: grayscale(1);
+}
+
+:where(body.ac-legacy-theme .application.animation-control) img:where(:not(figure img)) {
+  border: none;
+  border-radius: 0;
+}
+
+:where(body.ac-legacy-theme .application.animation-control) select {
+  cursor: pointer;
+}
+
+:where(body.ac-legacy-theme .application).animation-control button > i {
+  margin-right: 0;
+}
+
+body.ac-legacy-theme .application.animation-control .window-header button.header-control:hover {
+  background: var(--button-hover-background-color);
+}

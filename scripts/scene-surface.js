@@ -33,9 +33,18 @@ export function surfaceLabel(doc, kind) {
   return `${doc.name || localize("Scene.UnnamedLevel")}: ${which}`;
 }
 
-function storedProfiles(doc) {
+function profilesOn(doc) {
   const stored = doc?.getFlag?.(MODULE_ID, FLAGS.sceneProfile);
   return (stored && (typeof stored === "object")) ? stored : {};
+}
+
+// v14's first level comes without the scene's flags
+function storedProfiles(doc) {
+  const own = profilesOn(doc);
+  if ( !isLevelDocument(doc) || (doc.id !== doc.parent?.constructor?.metadata?.defaultLevelId) ) return own;
+  const old = profilesOn(doc.parent);
+  if ( !SURFACE_KINDS.some(kind => old[kind]) ) return own;
+  return { ...old, ...own, disabled: { ...old.disabled, ...own.disabled }, state: { ...old.state, ...own.state } };
 }
 
 export function surfaceBehavior(doc, kind) {
@@ -50,6 +59,10 @@ export async function saveSurfaceBehavior(doc, kind, behavior) {
   return doc.setFlag(MODULE_ID, FLAGS.sceneProfile, stored);
 }
 
+export async function saveSurfaceDisabled(doc, kind, disabled) {
+  return doc.update({ [`flags.${MODULE_ID}.${FLAGS.sceneProfile}.disabled.${kind}`]: !!disabled });
+}
+
 export function surfaceState(doc, kind) {
   const all = storedProfiles(doc).state;
   const state = (all && (typeof all === "object")) ? all[kind] : null;
@@ -57,9 +70,7 @@ export function surfaceState(doc, kind) {
 }
 
 export async function saveSurfaceState(doc, kind, state) {
-  const stored = { ...storedProfiles(doc) };
-  stored.state = { ...(stored.state ?? {}), [kind]: state };
-  return doc.update({ [`flags.${MODULE_ID}.${FLAGS.sceneProfile}`]: stored }, { render: false });
+  return doc.update({ [`flags.${MODULE_ID}.${FLAGS.sceneProfile}.state.${kind}`]: state }, { render: false, isUndo: true, diff: false });
 }
 
 let surfaceGeneration = 0;

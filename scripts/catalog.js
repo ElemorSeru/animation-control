@@ -3,15 +3,20 @@ import { browseSource, browseStorage, ensureStorageDir, uploadPersistent } from 
 import { extensionOf, kindForExtension } from "./decode/index.js";
 import { probeMedia } from "./probe.js";
 import { assetKey, keyCandidates, getAsset, isBakeStale } from "./profiles.js";
+import { isPrepared } from "./frame-source.js";
 
 const entries = new Map();
 const probing = new Map();
-let loaded = false;
+const stills = new Set();
+let loading = null;
 let saveTimer = null;
 
-export async function loadCatalog() {
-  if ( loaded ) return;
-  loaded = true;
+export function loadCatalog() {
+  loading ??= readCatalog();
+  return loading;
+}
+
+async function readCatalog() {
   try {
     const listing = await browseStorage("");
     const found = (listing.files ?? []).find(f => f.endsWith(CATALOG_FILE));
@@ -57,11 +62,15 @@ export function allEntries() {
   return Array.from(entries.values());
 }
 
+export function isStill(src) {
+  return keyCandidates(src).some(key => stills.has(key));
+}
+
 export function statusOf(entry) {
   if ( !entry ) return null;
   if ( entry.error ) return STATUS.failed;
   const profile = getAsset(entry.path);
-  if ( profile?.baked && !isBakeStale(profile, entry) ) return STATUS.prepared;
+  if ( isPrepared(profile) && !isBakeStale(profile, entry) ) return STATUS.prepared;
   return STATUS.indexed;
 }
 
@@ -109,7 +118,9 @@ export async function flushCatalog() {
 export async function indexFile(src, { signal, force = false } = {}) {
   const key = assetKey(src);
   if ( !key ) return null;
+  if ( game.user?.isGM ) await loadCatalog();
   if ( !force && entries.has(key) ) return entries.get(key);
+  if ( !force && stills.has(key) ) return null;
   if ( !kindForExtension(extensionOf(key)) ) return null;
 
   const inFlight = probing.get(key);
@@ -125,10 +136,11 @@ async function probeAndStore(key, signal) {
     const info = await probeMedia(key, { signal });
     if ( !info ) return null;
     if ( !info.animated ) {
-      entries.delete(key);
-      queueSave();
+      stills.add(key);
+      if ( entries.delete(key) ) queueSave();
       return null;
     }
+    stills.delete(key);
     return setEntry({ path: key, ...info, error: null });
   } catch (err) {
     if ( err?.name === "AbortError" ) throw err;

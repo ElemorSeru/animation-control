@@ -1,7 +1,13 @@
 import { MODULE_ID, SETTINGS, DEFAULTS } from "./constants.js";
 import { LibraryApp } from "./apps/library-app.js";
 import { ControllerResetMenu } from "./apps/controller-app.js";
-import { reattachAll } from "./placeables.js";
+import { reattachForAssets } from "./placeables.js";
+import { changedAssetKeys } from "./profiles.js";
+
+let seenAssets = null;
+Hooks.once("ready", () => {
+  seenAssets = foundry.utils.deepClone(game.settings.get(MODULE_ID, SETTINGS.assets) ?? {});
+});
 
 export function registerSettings() {
   game.settings.register(MODULE_ID, SETTINGS.assets, {
@@ -9,7 +15,11 @@ export function registerSettings() {
     config: false,
     type: Object,
     default: {},
-    onChange: () => reattachAll()
+    onChange: value => {
+      const before = seenAssets ?? {};
+      seenAssets = foundry.utils.deepClone(value ?? {});
+      reattachForAssets(changedAssetKeys(before, seenAssets));
+    }
   });
 
   game.settings.register(MODULE_ID, SETTINGS.controllerPosition, {

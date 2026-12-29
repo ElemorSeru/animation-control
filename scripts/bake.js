@@ -5,6 +5,7 @@ import { makeSignatureExtractor } from "./analysis.js";
 import { getAsset, makeProfile, saveAsset, assetOf, assetKey } from "./profiles.js";
 import { getEntry, indexFile } from "./catalog.js";
 import { forgetAudio, forgetInspection } from "./audio.js";
+import { findLostSheets } from "./frame-source.js";
 
 function hashKey(key) {
   let hash = 0x811c9dc5;
@@ -21,8 +22,15 @@ function safeStem(key) {
   return stem || "sheet";
 }
 
+// storage is shared across worlds, frame settings arent
+function worldTag() {
+  const id = String(game.world?.id ?? "").replace(/[^a-z0-9_-]+/gi, "-");
+  if ( !id ) return "";
+  return (id.length > 24) ? `-${id.slice(0, 24)}-${hashKey(id)}` : `-${id}`;
+}
+
 export function sheetFileName(key) {
-  return `${safeStem(key)}-${hashKey(key)}.webp`;
+  return `${safeStem(key)}-${hashKey(key)}${worldTag()}.webp`;
 }
 
 function settingNumber(key, fallback) {
@@ -162,6 +170,7 @@ export async function prepareAsset(src, { signal, onProgress } = {}) {
     sourceMtime: entry.mtime
   };
 
+  await findLostSheets([profile]);
   const saved = await saveAsset(profile);
   onProgress?.({ phase: "done" });
 

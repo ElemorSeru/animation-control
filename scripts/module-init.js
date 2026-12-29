@@ -23,11 +23,46 @@ const TEMPLATES = [
   `modules/${MODULE_ID}/templates/controller.hbs`
 ];
 
+const calmQuery = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)");
+Hooks.once("setup", () => {
+  const apply = () => {
+    const calm = game.settings.get("core", "photosensitiveMode") === true || calmQuery?.matches === true;
+    document.body.classList.toggle("ac-calm", calm);
+    for ( const { window: win } of foundry.applications.detached?.windows?.values() ?? [] ) win.document.body.classList.toggle("ac-calm", calm);
+  };
+  apply();
+  calmQuery?.addEventListener("change", apply);
+});
+
 Hooks.once("init", () => {
+  if ( game.release.generation < 13 ) document.body.classList.add("ac-legacy-theme");
   registerSettings();
   registerConfigInjection();
   registerPlaceableHooks();
   registerHudControls();
+
+  game.modules.get(MODULE_ID).api = {
+    getAsset,
+    deleteAsset,
+    profileFor: resolveProfile,
+    prepareAsset,
+    indexFile,
+    openLibrary: () => new LibraryApp().render(true),
+    openController: () => ControllerApp.open(),
+    toggleController: () => ControllerApp.toggle(),
+    openEditor: doc => EditorApp.open(doc),
+    goToLoop,
+    continuePlayback,
+    restart,
+    command: issueCommand,
+    actionsFor,
+    controllerFor,
+    reattach: attachTo,
+    reattachAll,
+    trace: setTrace,
+    diagnose,
+    build: BUILD
+  };
 
   game.keybindings.register(MODULE_ID, "toggleController", {
     name: `${MODULE_ID}.Keybind.ToggleController`,
@@ -63,29 +98,6 @@ Hooks.once("ready", async () => {
     await loadCatalog().catch(err => moduleWarn("catalog load failed", err));
     checkForUpdate().catch(err => moduleWarn("update check failed", err));
   }
-
-  game.modules.get(MODULE_ID).api = {
-    getAsset,
-    deleteAsset,
-    profileFor: resolveProfile,
-    prepareAsset,
-    indexFile,
-    openLibrary: () => new LibraryApp().render(true),
-    openController: () => ControllerApp.open(),
-    toggleController: () => ControllerApp.toggle(),
-    openEditor: doc => EditorApp.open(doc),
-    goToLoop,
-    continuePlayback,
-    restart,
-    command: issueCommand,
-    actionsFor,
-    controllerFor,
-    reattach: attachTo,
-    reattachAll,
-    trace: setTrace,
-    diagnose,
-    build: BUILD
-  };
 
   moduleLog("ready, build " + BUILD);
 });

@@ -50,7 +50,7 @@
       <div class="ac-scene-sel-buttons">
         {{#each shared}}
           <button type="button" class="ac-icon-button{{#if this.active}} ac-icon-on{{/if}}" data-action="sharedButton"
-                  data-btn="{{this.button}}" data-tooltip="{{this.tooltip}}" aria-label="{{this.tooltip}}">
+                  data-btn="{{this.button}}" data-tooltip="{{this.tooltip}}" aria-label="{{this.label}}">
             <i class="fa-solid {{this.icon}}"></i>
           </button>
         {{/each}}
@@ -141,7 +141,7 @@
                     <div class="ac-scene-buttons{{#unless this.buttons.length}} is-empty{{/unless}}">
                       {{#each this.buttons}}
                         <button type="button" class="ac-icon-button{{#if this.active}} ac-icon-on{{/if}}" data-action="rowButton"
-                                data-btn="{{this.button}}" data-tooltip="{{this.tooltip}}" aria-label="{{this.tooltip}}">
+                                data-btn="{{this.button}}" data-tooltip="{{this.tooltip}}" aria-label="{{this.label}}">
                           <i class="fa-solid {{this.icon}}"></i>
                         </button>
                       {{/each}}

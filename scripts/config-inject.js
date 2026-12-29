@@ -1,11 +1,12 @@
-import { MODULE_ID, FLAGS, STATUS, localize, moduleWarn } from "./constants.js";
+import { MODULE_ICON, MODULE_ID, FLAGS, STATUS, localize, moduleWarn } from "./constants.js";
 import {
   onTileConfigRender, onTokenConfigRender, onSceneConfigRender, onLevelConfigRender, escapeHtml
 } from "./compat.js";
-import { SceneSurface, SURFACE_KINDS } from "./scene-surface.js";
+import { SceneSurface, SURFACE_KINDS, saveSurfaceDisabled } from "./scene-surface.js";
 import { getAsset, isBakeStale } from "./profiles.js";
+import { isPrepared } from "./frame-source.js";
 import { prepareAsset } from "./bake.js";
-import { getEntry, statusOf } from "./catalog.js";
+import { getEntry, statusOf, indexFile, isStill } from "./catalog.js";
 import { kindForSource } from "./decode/index.js";
 import { EditorApp } from "./apps/editor-app.js";
 
@@ -36,7 +37,7 @@ function sectionState(src, configured) {
   const entry = src ? getEntry(src) : null;
   const status = entry ? statusOf(entry) : null;
   const stale = isBakeStale(asset, entry);
-  const prepared = !!asset?.baked && !stale;
+  const prepared = isPrepared(asset) && !stale;
 
   let stateKey = "Config.StateNone";
   if ( stale ) stateKey = "Config.StateStale";
@@ -44,23 +45,50 @@ function sectionState(src, configured) {
   else if ( prepared ) stateKey = "Config.StateReady";
   else if ( status === STATUS.indexed ) stateKey = "Config.StateIndexed";
 
-  const canEdit = !!src && !!kindForSource(src);
+  const still = !!src && isStill(src);
+  if ( still ) stateKey = "Config.StateStill";
+  const canEdit = !!src && !!kindForSource(src) && !still;
   return {
     stateKey,
     stale,
+    still,
     canEdit,
-    canPrepare: canEdit && !!game.user?.isGM && (!asset?.baked || stale),
+    canPrepare: canEdit && !!game.user?.isGM && (!isPrepared(asset) || stale),
     summary: (prepared && configured)
       ? localize("Config.SummaryPrepared", { frames: asset.baked.count })
       : localize(stateKey)
   };
 }
 
+function settleStill(src, section, rebuild) {
+  if ( !src || !kindForSource(src) || getEntry(src) || isStill(src) ) return;
+  indexFile(src)
+    .then(() => { if ( isStill(src) && section.isConnected ) rebuild(); })
+    .catch(err => moduleWarn(`index failed for ${src}`, err));
+}
+
+function stillSection(summary, kind = null) {
+  const section = document.createElement("fieldset");
+  section.className = "ac-config-section";
+  if ( kind ) section.dataset.acKind = kind;
+  section.innerHTML = `
+    <legend>${escapeHtml(localize("Config.Legend"))}</legend>
+    <div class="form-group">
+      <label>${escapeHtml(localize("Config.Status"))}</label>
+      <div class="form-fields">
+        <span class="ac-config-state" data-state="Config.StateStill">${escapeHtml(summary)}</span>
+      </div>
+    </div>
+  `;
+  return section;
+}
+
 function buildSection(doc, src) {
   const disabled = !!doc.getFlag(MODULE_ID, FLAGS.disabled);
   const behavior = doc.getFlag(MODULE_ID, FLAGS.profile);
   const configured = !!behavior && (typeof behavior === "object");
-  const { stateKey, stale, canEdit, canPrepare, summary } = sectionState(src, configured);
+  const { stateKey, stale, still, canEdit, canPrepare, summary } = sectionState(src, configured);
+  if ( still ) return { section: stillSection(summary), canEdit: false, canPrepare: false, src };
 
   const section = document.createElement("fieldset");
   section.className = "ac-config-section";
@@ -89,7 +117,7 @@ function buildSection(doc, src) {
         </button>
       ` : ""}
       <button type="button" class="ac-config-edit" data-ac-edit ${canEdit ? "" : "disabled"}>
-        <i class="fa-solid fa-sliders"></i> ${escapeHtml(localize("Config.Configure"))}
+        <i class="${MODULE_ICON}"></i> ${escapeHtml(localize("Config.Configure"))}
       </button>
     </div>
   `;
@@ -132,6 +160,10 @@ function injectInto(app, root) {
 
   // core styles fieldsets only inside a standard-form
   if ( !section.closest(".standard-form") ) section.classList.add("ac-plain-section");
+  settleStill(src, section, () => {
+    section.remove();
+    injectInto(app, root);
+  });
 
   const configured = !!doc.getFlag(MODULE_ID, FLAGS.profile);
   markNativeControls(root, configured && !doc.getFlag(MODULE_ID, FLAGS.disabled));
@@ -193,9 +225,10 @@ async function runPrepare(src, button, rebuild) {
   }
 }
 
-function buildSurfaceSection(surface) {
+function buildSurfaceSection(surface, named = true) {
   const src = surface.src;
-  const { stateKey, stale, canEdit, canPrepare, summary } = sectionState(src, !!surface.behavior);
+  const { stateKey, stale, still, canEdit, canPrepare, summary } = sectionState(src, !!surface.behavior);
+  if ( still ) return { section: stillSection(summary, surface.kind), canEdit: false, canPrepare: false };
 
   const section = document.createElement("fieldset");
   section.className = "ac-config-section";
@@ -216,7 +249,7 @@ function buildSurfaceSection(surface) {
     <div class="form-group">
       <label for="${box}">${escapeHtml(localize("Config.Disable"))}</label>
       <div class="form-fields">
-        <input type="checkbox" id="${box}" name="${field}" ${surface.disabled ? "checked" : ""}>
+        <input type="checkbox" id="${box}" ${named ? `name="${field}"` : ""} ${surface.disabled ? "checked" : ""}>
       </div>
       <p class="hint">${escapeHtml(localize("Config.DisableHint"))}</p>
     </div>
@@ -228,7 +261,7 @@ function buildSurfaceSection(surface) {
         </button>
       ` : ""}
       <button type="button" class="ac-config-edit" data-ac-edit ${canEdit ? "" : "disabled"}>
-        <i class="fa-solid fa-sliders"></i> ${escapeHtml(localize("Config.Configure"))}
+        <i class="${MODULE_ICON}"></i> ${escapeHtml(localize("Config.Configure"))}
       </button>
     </div>
   `;
@@ -251,6 +284,8 @@ function injectSurfaces(app, root) {
   // v14 scene config edits the level's images instead of the scene's
   const doc = app?.defaultLevel ?? app?.document ?? app?.object;
   if ( !root || !doc ) return;
+  // v14 scene forms don't save the level's Ignore checkbox
+  const own = doc === (app?.document ?? app?.object);
 
   const placement = surfacePlacement(root);
   for ( const kind of SURFACE_KINDS ) {
@@ -258,7 +293,7 @@ function injectSurfaces(app, root) {
     const surface = new SceneSurface(doc, kind);
     if ( !surface.src ) continue;
 
-    const { section, canEdit, canPrepare } = buildSurfaceSection(surface);
+    const { section, canEdit, canPrepare } = buildSurfaceSection(surface, own);
     if ( placement?.mode === "append" ) placement.node.appendChild(section);
     else if ( placement?.node?.parentElement ) {
       placement.node.parentElement.insertBefore(section, placement.node.nextSibling);
@@ -271,6 +306,17 @@ function injectSurfaces(app, root) {
     }
 
     if ( !section.closest(".standard-form") ) section.classList.add("ac-plain-section");
+    settleStill(surface.src, section, () => {
+      section.remove();
+      injectSurfaces(app, root);
+    });
+    if ( !own ) {
+      const box = section.querySelector("input[type='checkbox']");
+      (root.closest("form") ?? root.querySelector("form") ?? root).addEventListener("submit", () => {
+        if ( !box.isConnected || (box.checked === surface.disabled) ) return;
+        saveSurfaceDisabled(doc, kind, box.checked).catch(err => moduleWarn("saving Ignore for a level failed", err));
+      });
+    }
     if ( canEdit ) section.querySelector("[data-ac-edit]")?.addEventListener("click", () => EditorApp.open(surface));
     if ( canPrepare ) {
       section.querySelector("[data-ac-prepare]")?.addEventListener("click", event => {

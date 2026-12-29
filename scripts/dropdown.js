@@ -22,8 +22,10 @@ function show(select) {
   if ( select.disabled ) return;
   close();
   select.focus();
-  const style = getComputedStyle(select);
-  const list = document.createElement("div");
+  const doc = select.ownerDocument;
+  const view = doc.defaultView;
+  const style = view.getComputedStyle(select);
+  const list = doc.createElement("div");
   list.className = "ac-dropdown";
   list.setAttribute("role", "listbox");
   list.style.fontSize = style.fontSize;
@@ -31,12 +33,12 @@ function show(select) {
   list.style.color = style.color;
   list.style.setProperty("--ac-dd-bg", style.backgroundColor);
   list.style.setProperty("--ac-dd-border", style.borderColor);
-  const accent = style.getPropertyValue("--ac-accent").trim();
+  const accent = style.getPropertyValue("--ac-gold-hi").trim();
   if ( accent ) list.style.setProperty("--ac-dd-accent", accent);
 
   const items = [];
   const addOption = (option, parent) => {
-    const row = document.createElement("div");
+    const row = doc.createElement("div");
     row.className = "ac-dropdown-option";
     row.setAttribute("role", "option");
     row.textContent = option.textContent;
@@ -51,7 +53,7 @@ function show(select) {
   };
   for ( const child of select.children ) {
     if ( child.tagName === "OPTGROUP" ) {
-      const head = document.createElement("div");
+      const head = doc.createElement("div");
       head.className = "ac-dropdown-group";
       head.textContent = child.label;
       list.appendChild(head);
@@ -61,32 +63,32 @@ function show(select) {
   }
   if ( !items.length ) return;
 
-  document.body.appendChild(list);
-  open = { select, list, items, active: -1, typed: "", typedAt: 0 };
-  activate(Math.max(0, items.findIndex(i => i.option.selected)), true);
+  doc.body.appendChild(list);
+  open = { select, list, items, doc, view, active: -1, typed: "", typedAt: 0 };
   place();
-  document.addEventListener("pointerdown", onOutside, true);
-  window.addEventListener("resize", close);
+  activate(Math.max(0, items.findIndex(i => i.option.selected)), true);
+  doc.addEventListener("pointerdown", onOutside, true);
+  view.addEventListener("resize", close);
   const follow = () => {
     if ( open?.list !== list ) return;
-    if ( !select.isConnected || !select.offsetParent ) return close();
+    if ( !select.isConnected || !select.offsetParent || (select.ownerDocument !== doc) ) return close();
     place();
-    requestAnimationFrame(follow);
+    view.requestAnimationFrame(follow);
   };
-  requestAnimationFrame(follow);
+  view.requestAnimationFrame(follow);
 }
 
 function place() {
-  const { select, list } = open;
+  const { select, list, view } = open;
   const rect = select.getBoundingClientRect();
-  const below = window.innerHeight - rect.bottom - 8;
+  const below = view.innerHeight - rect.bottom - 8;
   const above = rect.top - 8;
   const wanted = Math.min(list.scrollHeight, 320);
   const up = (below < wanted) && (above > below);
   list.style.minWidth = `${rect.width}px`;
   list.style.maxHeight = `${Math.max(80, Math.min(320, up ? above : below))}px`;
   const width = list.offsetWidth;
-  list.style.left = `${Math.max(4, Math.min(rect.left, window.innerWidth - width - 4))}px`;
+  list.style.left = `${Math.max(4, Math.min(rect.left, view.innerWidth - width - 4))}px`;
   list.style.top = up ? `${Math.max(4, rect.top - list.offsetHeight - 2)}px` : `${rect.bottom + 2}px`;
 }
 
@@ -172,9 +174,9 @@ function onOutside(event) {
 
 function close() {
   if ( !open ) return;
-  const { list } = open;
+  const { list, doc, view } = open;
   open = null;
   list.remove();
-  document.removeEventListener("pointerdown", onOutside, true);
-  window.removeEventListener("resize", close);
+  doc.removeEventListener("pointerdown", onOutside, true);
+  view.removeEventListener("resize", close);
 }

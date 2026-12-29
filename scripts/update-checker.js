@@ -1,5 +1,5 @@
-import { MODULE_ID, SETTINGS, localize, moduleWarn } from "./constants.js";
-import { dialogV2, escapeHtml } from "./compat.js";
+import { MODULE_ICON, MODULE_ID, SETTINGS, localize, moduleWarn } from "./constants.js";
+import { dialogV2, dialogWindow, escapeHtml } from "./compat.js";
 
 const REPO = "ElemorSeru/animation-control";
 const CACHE_HOURS = 12;
@@ -28,7 +28,9 @@ function markdownToHtml(md) {
   let inList = false;
   for ( const raw of lines ) {
     const trimmed = raw.trim();
-    const escaped = escapeHtml(trimmed).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
+    const escaped = escapeHtml(trimmed).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
+      .replace(/`([^`]+)`/g, "$1");
     if ( /^#{1,3}\s+/.test(trimmed) ) {
       if ( inList ) { html += "</ul>"; inList = false; }
       html += `<h4>${escaped.replace(/^#{1,3}\s+/, "")}</h4>`;
@@ -73,7 +75,7 @@ export async function checkForUpdate() {
     releases = await fetchReleases();
   } catch (err) {
     moduleWarn("update check failed", err);
-    updateInfo = cached?.result ?? null;
+    updateInfo = (cached?.installedVersion === installed) ? (cached.result ?? null) : null;
     return updateInfo;
   }
 
@@ -116,15 +118,16 @@ function buildChangelog(info) {
   return html;
 }
 
-export async function openChangelog() {
+export async function openChangelog(beside = null) {
   if ( !updateInfo ) return;
   const DialogV2 = dialogV2();
   await DialogV2.wait({
-    classes: ["animation-control", "ac-update-dialog"],
-    window: { title: localize("UpdateCheck.Title"), resizable: true },
+    classes: ["animation-control", "ac-update-dialog", "themed", "theme-dark"],
+    window: { title: localize("UpdateCheck.Title"), icon: MODULE_ICON, resizable: true },
     position: { width: 480, height: 520 },
     content: buildChangelog(updateInfo),
     rejectClose: false,
+    ...dialogWindow(beside),
     buttons: [
       {
         action: "close",
@@ -150,7 +153,7 @@ export function injectUpdateBadge(root) {
   badge.dataset.tooltip = localize("UpdateCheck.Tooltip", { version: updateInfo.latest });
   badge.addEventListener("click", event => {
     event.stopPropagation();
-    openChangelog();
+    openChangelog(badge);
   });
 
   const closeButton = header.querySelector('button[data-action="close"]');

@@ -1,14 +1,14 @@
 import { ACTION, LOOP_MODE, RELEASE, ENGAGE, START, localize, moduleWarn } from "./constants.js";
-import { rootElement } from "./compat.js";
+import { rootElement, escapeHtml } from "./compat.js";
 import { controllerFor, issueCommand } from "./placeables.js";
 
-function makeButton({ icon, tooltip, action, active = false }) {
+function makeButton({ icon, tooltip, label, action, active = false }) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "control-icon ac-hud-button" + (active ? " ac-hud-active" : "");
   button.dataset.acAction = action;
   button.dataset.tooltip = tooltip;
-  button.setAttribute("aria-label", tooltip);
+  button.setAttribute("aria-label", label);
   button.innerHTML = '<i class="fa-solid ' + icon + '" inert></i>';
   return button;
 }
@@ -30,7 +30,8 @@ export function buttonsFor(controller) {
   buttons.push({
     icon: controller.fadedOut ? "fa-eye" : "fa-eye-slash",
     tooltip: localize(controller.fadedOut ? "Hud.FadeIn" : "Hud.FadeOut"),
-    action: ACTION.fadeToggle,
+    action: controller.fadedOut ? ACTION.fadeIn : ACTION.fadeOut,
+    shared: "fade",
     active: controller.fadedOut
   });
 
@@ -53,6 +54,8 @@ export function buttonsFor(controller) {
       icon: "fa-backward",
       tooltip: localize("Hud.Reverse"),
       action: ACTION.reverse,
+      payload: { reversed: !controller.reversed },
+      shared: "reverse",
       active: controller.reversed
     });
   }
@@ -76,13 +79,15 @@ export function buttonsFor(controller) {
     });
   }
 
-  return buttons;
+  // v12 tooltips interpret user supplied loop names as HTML
+  return buttons.map(spec => ({ ...spec, label: spec.tooltip, tooltip: escapeHtml(spec.tooltip) }));
 }
 
 function injectHud(hud, html) {
   const root = rootElement(html);
   const placeable = hud?.object;
   if ( !root || !placeable ) return;
+  if ( !game.user.isGM ) return;
 
   root.querySelector(".ac-hud-group")?.remove();
 

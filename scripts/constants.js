@@ -2,6 +2,8 @@ export const BUILD = "2026-08-25 23:55:20";
 
 export const MODULE_ID = "animation-control";
 
+export const MODULE_ICON = "fa-solid fa-sliders";
+
 export const SETTINGS = {
   assets: "assets",
   controllerPosition: "controllerPosition",

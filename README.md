@@ -173,7 +173,7 @@ The module never writes to a source asset. It reads originals and writes new cac
 
 Foundry's own loop and autoplay values on each object are left exactly as you set them, and are overridden only on the live video element in each browser. What the module does store on an object is its own settings and a small record of the last command, both as flags. That's how they reach other players. Without the module, the flags are ignored.
 
-If you disable or uninstall the module, every object returns to normal playback. Its settings stay on each object as ignored flags and its frame sheets stay in storage, so turning it back on picks up where you left off.
+If you disable or uninstall the module, every object returns to normal playback. Its settings stay on each object as ignored flags. Disabling keeps the frame sheets in storage, so turning it back on picks up where you left off. Uninstalling deletes them with the module's folder, so after a reinstall the files need preparing again.
 
 ---
 
@@ -217,10 +217,9 @@ After updating, hard refresh with Ctrl+F5. Foundry doesn't cache-bust nested mod
 
 ## Languages
 
-The module ships with translations for:
+The module is in English for now.
 
-- English
-- (More as time allows)
+The `lang` folder also has Español, Français, Português (Brasil), Русский, 日本語, 简体中文 and Հայերեն files. They're machine translated, so they stay switched off until a native speaker has checked them. If you can help with one, fix the file and send it through an issue or pull request.
 
 ---
 

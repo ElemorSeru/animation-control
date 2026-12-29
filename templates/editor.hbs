@@ -3,8 +3,13 @@
   {{#unless prepared}}
     <div class="ac-blank">
       <i class="fa-solid fa-wand-magic-sparkles ac-blank-icon"></i>
-      <p class="ac-blank-title">{{localize "animation-control.Editor.NotPrepared"}}</p>
-      <p class="ac-blank-hint">{{localize "animation-control.Editor.NotPreparedHint"}}</p>
+      {{#if sheetMissing}}
+        <p class="ac-blank-title">{{localize "animation-control.Editor.SheetMissing"}}</p>
+        <p class="ac-blank-hint">{{localize "animation-control.Editor.SheetMissingHint"}}</p>
+      {{else}}
+        <p class="ac-blank-title">{{localize "animation-control.Editor.NotPrepared"}}</p>
+        <p class="ac-blank-hint">{{localize "animation-control.Editor.NotPreparedHint"}}</p>
+      {{/if}}
       {{#if busy}}
         <div class="ac-job-track"><div class="ac-job-fill" style="width: {{busy.progress}}%"></div></div>
         <p class="ac-blank-hint">{{busy.label}}</p>
@@ -239,7 +244,7 @@
                     </label>
                     <label class="ac-inline-label ac-duration">
                       {{localize "animation-control.Editor.DurationMs"}}
-                      <input type="number" data-clip-duration="enter" min="50" step="50" value="{{clipEnter.ms}}">
+                      <input type="number" name="clipEnterMs" data-clip-duration="enter" min="50" step="50" value="{{clipEnter.ms}}">
                     </label>
                   </div>
                 </div>
@@ -257,7 +262,7 @@
                     </label>
                     <label class="ac-inline-label ac-duration">
                       {{localize "animation-control.Editor.DurationMs"}}
-                      <input type="number" data-clip-duration="exit" min="50" step="50" value="{{clipExit.ms}}">
+                      <input type="number" name="clipExitMs" data-clip-duration="exit" min="50" step="50" value="{{clipExit.ms}}">
                     </label>
                   </div>
                 </div>
@@ -309,7 +314,7 @@
             <div class="ac-inspector-grid">
               <div class="ac-field ac-field-wide">
                 <label>{{#if isPause}}{{localize "animation-control.Editor.PauseName"}}{{else}}{{localize "animation-control.Editor.LoopName"}}{{/if}}</label>
-                <input type="text" data-field="name" value="{{selected.name}}"
+                <input type="text" name="loopName" data-field="name" value="{{selected.name}}"
                        placeholder="{{#if isPause}}{{localize 'animation-control.Editor.PauseNamePlaceholder'}}{{else}}{{localize 'animation-control.Editor.LoopNamePlaceholder'}}{{/if}}">
               </div>
 
@@ -364,7 +369,7 @@
                 {{#if showHoldCount}}
                   <div class="ac-field">
                     <label>{{localize "animation-control.Editor.HoldCount"}}</label>
-                    <input type="number" data-field="holdCount" min="1" step="1"
+                    <input type="number" name="holdCount" data-field="holdCount" min="1" step="1"
                            value="{{holdCount}}">
                   </div>
                 {{/if}}
@@ -411,7 +416,7 @@
                   <div class="ac-check-row">
                     <label class="ac-inline-label">
                       {{localize "animation-control.Editor.Crossfade"}}
-                      <input type="number" data-loop-audio="crossfadeMs" min="0" step="5" value="{{loopCrossfade}}"
+                      <input type="number" name="crossfadeMs" data-loop-audio="crossfadeMs" min="0" step="5" value="{{loopCrossfade}}"
                              {{#if soundOff}}disabled{{/if}}>
                     </label>
                     <button type="button" class="ac-button ac-button-quiet" data-action="resetSustain"
@@ -443,7 +448,7 @@
                   </label>
                   <label class="ac-inline-label ac-duration">
                     {{localize "animation-control.Editor.DurationMs"}}
-                    <input type="number" data-loop-duration="enter" min="50" step="50" value="{{selected.enter.ms}}">
+                    <input type="number" name="loopEnterMs" data-loop-duration="enter" min="50" step="50" value="{{selected.enter.ms}}">
                   </label>
                 </div>
               </div>
@@ -461,7 +466,7 @@
                   </label>
                   <label class="ac-inline-label ac-duration">
                     {{localize "animation-control.Editor.DurationMs"}}
-                    <input type="number" data-loop-duration="exit" min="50" step="50" value="{{selected.exit.ms}}">
+                    <input type="number" name="loopExitMs" data-loop-duration="exit" min="50" step="50" value="{{selected.exit.ms}}">
                   </label>
                 </div>
               </div>

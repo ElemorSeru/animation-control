@@ -1,16 +1,18 @@
-import { MODULE_ID, localize, moduleWarn } from "../constants.js";
+import { MODULE_ICON, MODULE_ID, localize, moduleWarn } from "../constants.js";
 import { appV2, handlebarsMixin, confirmDialog } from "../compat.js";
 import {
   allEntries, loadCatalog, scanSources, defaultScanRoots,
   removeEntry, getEntry
 } from "../catalog.js";
 import { getAsset, deleteAsset, isBakeStale } from "../profiles.js";
+import { isPrepared, findLostSheets } from "../frame-source.js";
 import { prepareAsset } from "../bake.js";
 import { extensionOf } from "../decode/index.js";
 import { getUpdateInfo, openChangelog, injectUpdateBadge } from "../update-checker.js";
 import { enhanceSelects } from "../dropdown.js";
 
 const TEMPLATE = `modules/${MODULE_ID}/templates/library.hbs`;
+const PREPARE_QUESTION = `${MODULE_ID}-prepare-listed`;
 
 // shared with the other GM Tools modules
 const FOLDER_TONES = ["#3498db", "#e07856", "#a678d8", "#e8b84a", "#4a9e6f", "#4a9a8a", "#d86ba0"];
@@ -23,7 +25,7 @@ function folderTone(folder) {
 
 function rowState(entry, profile) {
   if ( entry.error ) return "failed";
-  if ( !profile?.baked ) return "idle";
+  if ( !isPrepared(profile) ) return "idle";
   return isBakeStale(profile, entry) ? "stale" : "ready";
 }
 
@@ -42,11 +44,11 @@ function formatBytes(bytes) {
 export class LibraryApp extends handlebarsMixin()(appV2()) {
   static DEFAULT_OPTIONS = {
     id: "animation-control-library",
-    classes: ["animation-control", "ac-library"],
+    classes: ["animation-control", "ac-library", "themed", "theme-dark"],
     tag: "div",
     window: {
       title: `${MODULE_ID}.Library.Title`,
-      icon: "fa-solid fa-film",
+      icon: MODULE_ICON,
       resizable: true
     },
     position: { width: 860, height: 620 },
@@ -66,10 +68,26 @@ export class LibraryApp extends handlebarsMixin()(appV2()) {
     body: { template: TEMPLATE }
   };
 
+  static #instance = null;
+
+  constructor(options) {
+    if ( LibraryApp.#instance ) return LibraryApp.#instance;
+    super(options);
+    LibraryApp.#instance = this;
+  }
+
   filter = { tab: "all", kind: "all", search: "" };
   job = null;
+  #asking = false;
   #listScrollTop = 0;
   #collapsed = new Set();
+
+  async _onFirstRender(context, options) {
+    await super._onFirstRender?.(context, options);
+    findLostSheets(allEntries().map(entry => getAsset(entry.path)))
+      .then(changed => { if ( changed && this.rendered ) return this.render({ parts: ["body"] }); })
+      .catch(err => moduleWarn("couldn't check the prepared frames", err));
+  }
 
   async _prepareContext() {
     await loadCatalog();
@@ -151,6 +169,10 @@ export class LibraryApp extends handlebarsMixin()(appV2()) {
     injectUpdateBadge(root);
     enhanceSelects(root);
 
+    const body = root.querySelector(".ac-library-body");
+    if ( !body || body.dataset.acBound ) return;
+    body.dataset.acBound = "1";
+
     const list = root.querySelector(".ac-library-list");
     if ( list ) {
       list.scrollTop = this.#listScrollTop ?? 0;
@@ -180,10 +202,45 @@ export class LibraryApp extends handlebarsMixin()(appV2()) {
     });
 
     const search = root.querySelector("[data-filter='search']");
-    search?.addEventListener("input", foundry.utils.debounce(event => {
+    search?.addEventListener("input", event => {
       this.filter.search = event.target.value ?? "";
-      this.render({ parts: ["body"] });
-    }, 250));
+    });
+    search?.addEventListener("input", foundry.utils.debounce(() => this.render({ parts: ["body"] }), 250));
+  }
+
+  async render(options, _options) {
+    const drawn = await super.render(options, _options);
+    if ( (options === true) || options?.force ) this.element?.ownerDocument?.defaultView?.focus();
+    return drawn;
+  }
+
+  _onDetach(from, to) {
+    super._onDetach?.(from, to);
+    this.#restoreScroll();
+  }
+
+  _onAttach(from, to) {
+    super._onAttach?.(from, to);
+    this.#restoreScroll();
+  }
+
+  #restoreScroll() {
+    const list = this.element?.querySelector(".ac-library-list");
+    if ( list ) list.scrollTop = this.#listScrollTop ?? 0;
+  }
+
+  _preSyncPartState(partId, newElement, priorElement, state) {
+    super._preSyncPartState(partId, newElement, priorElement, state);
+    const typed = priorElement.querySelector("[data-filter='search']");
+    const fresh = newElement.querySelector("[data-filter='search']");
+    if ( !typed || !fresh ) return;
+    fresh.value = typed.value;
+    if ( typed.matches(":focus") ) state.searchCaret = [typed.selectionStart, typed.selectionEnd];
+  }
+
+  _syncPartState(partId, newElement, priorElement, state) {
+    super._syncPartState(partId, newElement, priorElement, state);
+    if ( state.searchCaret ) newElement.querySelector("[data-filter='search']")?.setSelectionRange(...state.searchCaret);
   }
 
   #setJob(job) {
@@ -191,27 +248,51 @@ export class LibraryApp extends handlebarsMixin()(appV2()) {
     this.render({ parts: ["body"] });
   }
 
+  // a full redraw swaps Cancel out mid click
+  #showProgress(path = null) {
+    const root = this.element;
+    if ( !this.rendered || !this.job || !root ) return;
+    const detail = root.querySelector(".ac-job-detail");
+    const fill = root.querySelector(".ac-job-fill");
+    if ( detail ) detail.textContent = this.job.detail;
+    if ( fill ) fill.style.width = `${this.job.progress}%`;
+    const entry = path ? getEntry(path) : null;
+    const row = entry ? root.querySelector(`.ac-row[data-path="${CSS.escape(entry.path)}"]`) : null;
+    if ( !row ) return;
+    const state = rowState(entry, getAsset(entry.path));
+    row.className = `ac-row ac-state-${state}`;
+    const pill = row.querySelector(".ac-pill");
+    pill.className = `ac-pill ac-pill-${state}`;
+    pill.textContent = localize(`State.${state}`);
+  }
+
+  #showQuestion() {
+    foundry.applications.instances.get(PREPARE_QUESTION)?.bringToFront();
+  }
+
   static async #onScan() {
+    if ( this.#asking ) return this.#showQuestion();
     if ( this.job ) return;
     const controller = new AbortController();
-    this.#setJob({
+    const job = {
       label: localize("Library.Scanning"),
       detail: "",
       progress: 0,
       controller
-    });
+    };
+    this.#setJob(job);
 
     try {
       const result = await scanSources(defaultScanRoots(), {
         signal: controller.signal,
-        onProgress: foundry.utils.debounce(info => {
-          if ( !this.job ) return;
-          this.job.detail = info.phase === "walk"
+        onProgress: info => {
+          if ( this.job !== job ) return;
+          job.detail = info.phase === "walk"
             ? localize("Library.Walking", { count: info.found })
             : localize("Library.Probing", { done: info.processed, total: info.total });
-          this.job.progress = info.total ? Math.round((info.processed / info.total) * 100) : 0;
-          this.render({ parts: ["body"] });
-        }, 200)
+          job.progress = info.total ? Math.round((info.processed / info.total) * 100) : 0;
+          this.#showProgress();
+        }
       });
       ui.notifications.info(localize("Library.ScanComplete", { scanned: result.scanned, added: result.added }));
     } catch (err) {
@@ -220,8 +301,8 @@ export class LibraryApp extends handlebarsMixin()(appV2()) {
         ui.notifications.error(localize("Errors.ScanFailed"));
       }
     } finally {
-      this.job = null;
-      this.render({ parts: ["body"] });
+      if ( this.job === job ) this.job = null;
+      if ( this.rendered ) this.render({ parts: ["body"] });
     }
   }
 
@@ -241,45 +322,56 @@ export class LibraryApp extends handlebarsMixin()(appV2()) {
   }
 
   static async #onChangelog() {
-    await openChangelog();
+    await openChangelog(this.element);
   }
 
   static async #onPrepareOne(event, target) {
     const path = target.closest("[data-path]")?.dataset.path;
+    if ( this.#asking ) return this.#showQuestion();
     if ( !path || this.job ) return;
     await this.#runPrepare([path]);
   }
 
   static async #onPrepareAll() {
+    if ( this.#asking ) return this.#showQuestion();
     if ( this.job ) return;
-    const context = await this._prepareContext();
-    const paths = context.rows
-      .filter(row => (row.state === "idle") || (row.state === "stale"))
-      .map(row => row.path);
+    this.#asking = true;
+    let paths = null;
+    try {
+      const context = await this._prepareContext();
+      const listed = context.rows
+        .filter(row => (row.state === "idle") || (row.state === "stale"))
+        .map(row => row.path);
 
-    if ( !paths.length ) {
-      ui.notifications.info(localize("Library.NothingToPrepare"));
-      return;
+      if ( !listed.length ) {
+        ui.notifications.info(localize("Library.NothingToPrepare"));
+        return;
+      }
+
+      const proceed = await confirmDialog({
+        id: PREPARE_QUESTION,
+        title: localize("Library.BulkTitle"),
+        content: `<p>${localize("Library.BulkWarning", { count: listed.length })}</p>`,
+        yesLabel: localize("Library.BulkConfirm"),
+        noLabel: localize("Common.Cancel"),
+        beside: this.element
+      });
+      if ( proceed && !this.job ) paths = listed;
+    } finally {
+      this.#asking = false;
     }
-
-    const proceed = await confirmDialog({
-      title: localize("Library.BulkTitle"),
-      content: `<p>${localize("Library.BulkWarning", { count: paths.length })}</p>`,
-      yesLabel: localize("Library.BulkConfirm"),
-      noLabel: localize("Common.Cancel")
-    });
-    if ( !proceed ) return;
-    await this.#runPrepare(paths);
+    if ( paths ) await this.#runPrepare(paths);
   }
 
   async #runPrepare(paths) {
     const controller = new AbortController();
-    this.#setJob({
+    const job = {
       label: localize("Library.Preparing"),
       detail: "",
       progress: 0,
       controller
-    });
+    };
+    this.#setJob(job);
 
     const started = performance.now();
     let done = 0;
@@ -299,17 +391,17 @@ export class LibraryApp extends handlebarsMixin()(appV2()) {
       const elapsed = performance.now() - started;
       const remaining = paths.length - done;
       const eta = done > 0 ? Math.round((elapsed / done) * remaining / 1000) : 0;
-      this.job.detail = localize("Library.PrepareProgress", {
+      job.detail = localize("Library.PrepareProgress", {
         done, total: paths.length, eta
       });
-      this.job.progress = Math.round((done / paths.length) * 100);
-      this.render({ parts: ["body"] });
+      job.progress = Math.round((done / paths.length) * 100);
+      this.#showProgress(path);
     }
 
-    this.job = null;
+    if ( this.job === job ) this.job = null;
     if ( failed ) ui.notifications.warn(localize("Library.PrepareFailures", { count: failed }));
     else if ( done ) ui.notifications.info(localize("Library.PrepareComplete", { count: done }));
-    this.render({ parts: ["body"] });
+    if ( this.rendered ) this.render({ parts: ["body"] });
   }
 
   static async #onForget(event, target) {
@@ -320,7 +412,9 @@ export class LibraryApp extends handlebarsMixin()(appV2()) {
       title: localize("Library.ForgetTitle"),
       content: `<p>${localize("Library.ForgetWarning")}</p>`,
       yesLabel: localize("Library.ForgetConfirm"),
-      noLabel: localize("Common.Cancel")
+      noLabel: localize("Common.Cancel"),
+      danger: true,
+      beside: this.element
     });
     if ( !proceed ) return;
 

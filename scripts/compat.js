@@ -1,4 +1,4 @@
-import { MODULE_ID, localize } from "./constants.js";
+import { MODULE_ICON, MODULE_ID, localize } from "./constants.js";
 
 // v12 has it as a global but not on globalThis
 export function filePicker() {
@@ -50,16 +50,26 @@ export function rootElement(html) {
   return null;
 }
 
-export async function confirmDialog({ title, content, yesLabel, noLabel }) {
+// v14 opens new popups for unknown window ids
+export function dialogWindow(element) {
+  const windowId = element?.ownerDocument?.defaultView?.id;
+  return foundry.applications.detached?.windows?.has(windowId) ? { renderOptions: { window: { windowId } } } : {};
+}
+
+export async function confirmDialog({ title, content, yesLabel, noLabel, danger = false, beside = null, id = null }) {
   const DialogV2 = dialogV2();
   const result = await DialogV2.wait({
-    window: { title },
+    ...(id ? { id } : {}),
+    classes: ["animation-control", "ac-dialog", "themed", "theme-dark"],
+    window: { title, icon: MODULE_ICON },
     content,
     rejectClose: false,
+    ...dialogWindow(beside),
     buttons: [
       {
         action: "yes",
         label: yesLabel ?? localize("Common.Confirm"),
+        class: danger ? "ac-button-danger" : "",
         default: true,
         callback: () => true
       },

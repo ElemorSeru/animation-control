@@ -1,0 +1,95 @@
+.application.animation-control .window-header .ac-update-badge {
+  color: var(--ac-gold-hi);
+}
+
+.application.animation-control .window-header .ac-update-badge:hover {
+  color: var(--ac-strong);
+}
+
+.application.animation-control.ac-update-dialog .window-content {
+  padding: 14px 16px;
+}
+
+.application.animation-control.ac-update-dialog .dialog-form,
+.application.animation-control.ac-update-dialog .dialog-content {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.application.animation-control.ac-update-dialog .dialog-content {
+  overflow-y: auto;
+}
+
+.application.animation-control.ac-update-dialog .ac-update-changelog {
+  padding: 4px 2px;
+  font-size: 12px;
+  color: var(--ac-text);
+}
+
+.application.animation-control.ac-update-dialog .ac-update-release {
+  padding-bottom: 10px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--ac-border);
+}
+
+.application.animation-control.ac-update-dialog .ac-update-release-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.application.animation-control.ac-update-dialog .ac-update-version {
+  font-weight: 700;
+  font-size: 13px;
+  color: var(--ac-strong);
+}
+
+.application.animation-control.ac-update-dialog .ac-update-date {
+  font-size: 11px;
+  color: var(--ac-muted);
+}
+
+.application.animation-control.ac-update-dialog .ac-update-changelog h4 {
+  margin: 6px 0 3px;
+  border: none;
+  font-family: var(--ac-heading);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  text-shadow: none;
+  color: var(--ac-gold-hi);
+}
+
+.application.animation-control.ac-update-dialog .ac-update-changelog p,
+.application.animation-control.ac-update-dialog .ac-update-changelog li {
+  font-size: 12px;
+  line-height: 1.45;
+  margin: 0 0 3px;
+}
+
+.application.animation-control.ac-update-dialog .ac-update-changelog ul {
+  margin: 4px 0;
+  padding-left: 18px;
+}
+
+.application.animation-control.ac-update-dialog .ac-update-foot {
+  margin-top: 4px;
+  font-size: 11px;
+  text-align: left;
+  color: var(--ac-muted);
+}
+
+.application.animation-control.ac-update-dialog .ac-update-foot a[href],
+.application.animation-control.ac-update-dialog .ac-update-changelog a[href] {
+  font-size: inherit;
+  color: var(--ac-gold-hi);
+  text-decoration: underline;
+}
+
+.application.animation-control.ac-update-dialog .form-footer {
+  margin: 0;
+  padding: 12px 0 0;
+  border-top: 1px solid var(--ac-gold);
+}

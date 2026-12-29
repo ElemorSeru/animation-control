@@ -135,7 +135,7 @@ It tells you how many files it's about to do and roughly how long it'll take, th
 
 ### Forgetting a File
 
-**Forget this file** clears a file's prepared frames. Objects using it stop animating until it's prepared again, but their settings are kept and the original file isn't touched.
+**Forget this file** clears a file's prepared frames and takes it out of the library. Objects using it go back to how Foundry shows them, so a video plays the way Foundry plays it and an animated image shows as a still, until the file is prepared again. An object set to stay hidden until it's played stays hidden. Their settings are kept and the original file isn't touched. The same goes for an object brought in from another world whose file hasn't been prepared here.
 
 ---
 
@@ -145,7 +145,7 @@ Each row has a status label, and the edge of the row takes the same color so a l
 
 | Status | What it means |
 |---|---|
-| Not prepared | Indexed, but no frames saved yet |
+| Not prepared | Indexed, but no frames saved yet, or the saved frames are gone from the module's storage |
 | Preparing | Working on it now |
 | Ready | Frames are saved and it can be configured |
 | Out of date | The file was replaced after it was prepared. Prepare it again |
@@ -174,7 +174,9 @@ The top half has the preview and the timeline, so the frames get the full width 
 - **Preview on** - Dark, Light or Checkerboard behind the preview, handy for effects with soft edges
 - **The toolbar** - between the preview and the timeline. It has the playback controls, the **Plays** readout, **Add loop**, **Add pause**, **Find loops** and the zoom buttons
 
-The bottom half scrolls. The **Whole clip** settings and the suggestions from **Find loops** are on the left, and the selected loop or pause is on the right. **Revert changes** and **Save** are at the bottom.
+The bottom half scrolls. The **Whole clip** settings and the suggestions from **Find loops** are on the left, and the selected loop or pause is on the right. **Revert changes** and **Save** are at the bottom. **Revert changes** drops what you've changed since the last save and puts the saved settings back.
+
+If you close the editor with changes you haven't saved, it asks whether to **Save** them, **Discard** them or **Keep editing**. That goes for the X, for Escape and for pressing **Configure animation** on another object. After Escape the editor is out of the way while it asks, and **Keep editing** brings it back with your changes.
 
 When the editor opens it starts playing the way the object will on the scene, and the playhead on the timeline follows that run.
 
@@ -336,9 +338,13 @@ The module plays a file's sound itself, through Foundry's ambient sound, so the 
 - **Sound level** - per object and starts at zero, so nothing is heard until you turn it up. Two torches on one file can be at different levels
 - **Sound fades** - **Fade in** and **Fade out** use the Entering and Leaving durations. A clip that fades in over 600ms brings its sound up over the same 600ms
 
-The sound plays along with the picture. When the clip runs backwards the sound does too, a jump moves the sound with it, and at a different speed the pitch shifts to match. A fade from the HUD takes the sound down and brings it back with the picture.
+The sound plays along with the picture. When the clip runs backwards the sound does too, a jump moves the sound with it, and at a different speed the pitch shifts to match.
+
+A fade from the HUD takes the sound down and brings it back with the picture. Once faded out it stays silent while it loops, restarts or jumps, until you fade it back in. A clip set to **Repeat the whole clip** loops its sound without a gap.
 
 Only one object per file plays sound. Without that, eight torches on one webm would be eight copies of the same crackle.
+
+Players don't hear a token you've hidden. Its sound starts for them when you reveal it, and you hear it the whole time. A hidden tile still plays its sound, the same as a tile's video does in Foundry.
 
 ---
 
@@ -432,7 +438,7 @@ These are the same buttons the object gets on its HUD. Which ones show depends o
 - **Click a row** and that object gets selected on the canvas. If it's on another layer, the panel switches layers for you first
 - **Shift-click** to add or remove it from the selection
 
-Whatever is selected on the canvas gets a ring in the list. A strip across the top names what's selected, like **2 tiles selected**. Click a name to scroll to it, which also opens its group if it was folded. **Clear the selection** (x) empties it.
+Whatever is selected on the canvas gets a ring in the list. A strip across the top names what's selected, like **2 tiles selected**. Click a name to scroll to it, which also opens its group if it was folded. The row gives a short gold pulse so you can spot it, or stays still with Foundry's Photosensitivity Mode or your computer's reduce motion setting on. **Clear the selection** (x) empties it.
 
 With more than one selected, the strip shows the buttons they all have in common. If one of them has finished and can't pause, pause isn't offered. Jump buttons never show here since loop names only mean something on their own object.
 
@@ -467,7 +473,7 @@ The panel arranges itself by its own width:
 
 A scene's background and foreground can't be selected like tiles and tokens, but they're listed under **Scene** and work the same way.
 
-On v12 and v13 their settings are saved on the scene. On v14 each level has its own images, so the settings are saved on the level and the panel shows the level you're looking at. The background and foreground each keep their own settings and playback.
+On v12 and v13 their settings are saved on the scene. On v14 each level has its own images, so the settings are saved on the level and the panel shows the level you're looking at. A scene you set up on v12 or v13 keeps its settings when the world moves to v14, on the scene's first level. The background and foreground each keep their own settings and playback.
 
 Set them up from **Scene Configuration**, or the level's sheet on v14. Each animated image gets its own Animation Control section there, or use the sliders button on its panel row.
 
@@ -484,6 +490,8 @@ The panel remembers its position, size, folded groups and your **Stills** and **
 ## HUD Controls
 
 Select a controlled object and right click it, and its HUD gets the same buttons as its panel row. See [Row Controls](#row-controls) for which show when.
+
+Only GMs get these buttons. A player's HUD on their own token stays as Foundry makes it.
 
 **Reverse** only shows for prepared files, because Foundry can't play a video backwards.
 
@@ -547,18 +555,20 @@ Only a GM can prepare files.
 
 - **Object settings** - your loops, pauses, holds, Entering and Leaving, speed and sound level, saved as a flag on the tile or token. A scene's images keep theirs on the scene, or on the level on v14
 - **Prepared file records** - where each file's frames are and their sizes and timing, saved in a world setting
-- **The frames** - one image per prepared file in the module's own storage, which is kept through module updates
+- **The frames** - one image per prepared file and world in the module's own storage, which is kept through module updates and deleted if the module is uninstalled
 - **The library list** - a file in the module's storage. If it's ever damaged it's thrown out and a scan rebuilds it
 
 The module only reads your animation files and never changes them.
 
 Preparing the same file again replaces its old frames instead of making another copy. A file only counts as prepared once its frames are fully saved, so closing Foundry partway through a big batch loses the file it was on and nothing else. Canceling works the same way.
 
-Disabling or uninstalling the module puts every object back on normal Foundry playback. The settings stay on each object and the frames stay in storage, so nothing is lost if you turn it back on later.
+Disabling or uninstalling the module puts every object back on normal Foundry playback. The settings stay on each object. Disabling leaves the frames in storage, so nothing is lost if you turn it back on later. Uninstalling removes the module's folder and the frames with it, so files have to be prepared again after a reinstall. A world moved to another server needs the module's storage folder copied along, or its files prepared again there.
 
 ---
 
 ## API
+
+The API is there from Foundry's `setup` hook on, so another module or a world script can use it in its own `ready` hook.
 
 ```js
 const api = game.modules.get("animation-control").api;
@@ -619,6 +629,8 @@ The playback functions take a Tile or Token from the canvas, not a document, and
 **The animation panel won't open.** It's for GMs and Assistant GMs only. If you're a GM and still can't see it, press **Reset position** under **Animation panel position** in module settings.
 
 **An animated GIF, WebP or PNG isn't in the panel.** Those can be animated or still, so the panel only lists one as animated after the library has found more than one frame in it. With **Index files as they are used** on, that happens the first time it's drawn. Otherwise prepare it from the Animation Library. Until then it's listed under **Stills**.
+
+**Escape and keyboard shortcuts do nothing in a detached window.** On Foundry 14.361 a key pressed in a detached window doesn't reach Foundry, and 14.369 fixes that. Close its browser window instead, or put it back with **Re-attach Window**. The animation panel, the library and the editor can all be detached from the menu in their title bar, and a question one of them asks opens in that window. Notifications still show in the main Foundry window.
 
 **A change didn't show up after updating.** Hard refresh with Ctrl+F5. To check what's loaded, run `game.modules.get("animation-control").api.build` in the console.
 

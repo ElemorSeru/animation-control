@@ -188,6 +188,15 @@ export async function deleteAsset(src) {
   return true;
 }
 
+export function changedAssetKeys(before, after) {
+  const playback = record => {
+    const { audioState, ...rest } = record ?? {};
+    return JSON.stringify(rest);
+  };
+  const keys = new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})]);
+  return new Set([...keys].filter(key => playback(before?.[key]) !== playback(after?.[key])));
+}
+
 export function composeProfile(src, behavior) {
   const key = assetKey(src);
   const asset = getAsset(src) ?? { key };

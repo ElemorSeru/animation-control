@@ -2,7 +2,7 @@
   "id": "animation-control",
   "title": "GM Tools: Animation Control",
   "description": "Control how animated tiles, tokens and scene backgrounds play. Set a play-in, a looping hold and a play-out on any animated file, find clean loop points automatically, and add fade or scale transitions. Works with WebM, MP4, GIF, animated WebP and APNG.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "compatibility": {
     "minimum": "12.328",
     "verified": "14"
@@ -18,7 +18,9 @@
     "scripts/module-init.js"
   ],
   "styles": [
-    "styles/animation-control.css"
+    "styles/animation-control.css",
+    "styles/update-checker.css",
+    "styles/window-states.css"
   ],
   "languages": [
     {

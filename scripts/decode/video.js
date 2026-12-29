@@ -15,6 +15,7 @@ export function createProbeVideo(src) {
 }
 
 export async function readVideoMetadata(src, { signal } = {}) {
+  throwIfAborted(signal);
   const video = createProbeVideo(src);
   try {
     await new Promise((resolve, reject) => {
@@ -58,6 +59,7 @@ async function seekTo(video, time, signal) {
 }
 
 export async function streamVideoFrames(src, { signal, onFrame, start = 0, end = null, fps = DEFAULT_FPS, maxFrames = 0 } = {}) {
+  throwIfAborted(signal);
   const video = createProbeVideo(src);
   video.preload = "auto";
 

@@ -8,6 +8,13 @@ const inspections = new Map();
 const localBuffers = new Map();
 const decoding = new Map();
 const owners = new Map();
+const waiting = new Map();
+const holders = new Map();
+
+function queueFor(key) {
+  if ( !waiting.has(key) ) waiting.set(key, new Map());
+  return waiting.get(key);
+}
 
 // core's budgeted cache, there before any user gesture
 function bufferCache() {
@@ -86,16 +93,46 @@ export function mirrorRange(from, to, duration) {
   return { from: mirrorOffset(to, duration), to: mirrorOffset(from, duration) };
 }
 
-export function claimAudio(key, ownerId) {
+export function claimAudio(key, ownerId, waiter = null) {
   if ( !key || !ownerId ) return false;
   const held = owners.get(key);
-  if ( held && (held !== ownerId) ) return false;
+  if ( held && (held !== ownerId) ) {
+    if ( !waiter ) return false;
+    queueFor(key).set(ownerId, waiter);
+    const holder = holders.get(key);
+    if ( waiter.audible() && holder && !holder.audible() ) holder.yieldAudio();
+    return false;
+  }
   owners.set(key, ownerId);
+  if ( waiter ) holders.set(key, waiter);
+  waiting.get(key)?.delete(ownerId);
   return true;
 }
 
+export function waitForAudio(key, ownerId, waiter) {
+  if ( key && ownerId ) queueFor(key).set(ownerId, waiter);
+}
+
+export function audibleWaiter(key) {
+  for ( const waiter of waiting.get(key)?.values() ?? [] ) if ( waiter.audible() ) return true;
+  return false;
+}
+
 export function releaseAudioClaim(key, ownerId) {
-  if ( owners.get(key) === ownerId ) owners.delete(key);
+  const queue = waiting.get(key);
+  queue?.delete(ownerId);
+  if ( owners.get(key) !== ownerId ) return;
+  owners.delete(key);
+  holders.delete(key);
+  for ( const [id, waiter] of queue ?? [] ) {
+    if ( !waiter.audible() ) continue;
+    queue.delete(id);
+    if ( !queue.size ) waiting.delete(key);
+    owners.set(key, id);
+    holders.set(key, waiter);
+    waiter.take();
+    return;
+  }
 }
 
 export async function audioContext() {
@@ -282,6 +319,7 @@ export class AudioVoice {
   #current = null;
   #destroyed = false;
   #rate = 1;
+  #ramp = { from: 0, to: 0, start: 0, end: 0 };
 
   constructor(ctx, buffer, src = null) {
     this.#ctx = ctx;
@@ -306,6 +344,20 @@ export class AudioVoice {
     return !!this.#current?.source?.loop;
   }
 
+  get position() {
+    const current = this.#current;
+    return current ? current.offset + ((this.#now() - current.startedAt) * this.#rate) : null;
+  }
+
+  // gain.value stops updating while nothing plays through the node
+  get volume() {
+    const { from, to, start, end } = this.#ramp;
+    const now = this.#now();
+    if ( now >= end ) return to;
+    if ( now <= start ) return from;
+    return from + ((to - from) * (now - start) / (end - start));
+  }
+
   #now() {
     return this.#ctx.currentTime ?? 0;
   }
@@ -328,8 +380,9 @@ export class AudioVoice {
       source.disconnect();
       gain.disconnect();
     };
-    source.start(this.#now(), this.#safeOffset(offset));
-    return { source, gain };
+    const at = this.#safeOffset(offset);
+    source.start(this.#now(), at);
+    return { source, gain, startedAt: this.#now(), offset: at };
   }
 
   #retire(pair, ms) {
@@ -346,23 +399,26 @@ export class AudioVoice {
     }
   }
 
-  start(offset, { volume = 1, fadeMs = 0 } = {}) {
+  start(offset, { volume = 1, fadeMs = 0, from } = {}) {
     if ( this.#destroyed ) return;
     if ( this.#current ) this.#retire(this.#current, 0);
     this.#current = this.#spawn(offset);
     this.#current.gain.gain.setValueAtTime(1, this.#now());
-    this.level(volume, fadeMs);
+    this.level(volume, fadeMs, from);
   }
 
-  level(volume, ms = 0) {
+  level(volume, ms = 0, from = this.volume) {
     if ( this.#destroyed ) return;
     const target = clampVolume(volume);
+    const level = clampVolume(from);
     const now = this.#now();
+    const end = now + (ms > 0 ? ms / 1000 : 0);
     const gain = this.#master.gain;
+    this.#ramp = { from: level, to: target, start: now, end };
     try {
       gain.cancelScheduledValues(now);
-      gain.setValueAtTime(gain.value, now);
-      if ( ms > 0 ) gain.linearRampToValueAtTime(target, now + (ms / 1000));
+      gain.setValueAtTime(level, now);
+      if ( ms > 0 ) gain.linearRampToValueAtTime(target, end);
       else gain.setValueAtTime(target, now);
     } catch (err) {
       moduleWarn("level could not be set", err);

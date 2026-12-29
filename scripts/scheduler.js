@@ -2,8 +2,10 @@ import { MODULE_ID, SETTINGS, LOOP_MODE, LOOP_AUDIO, SEAM, ENGAGE, RELEASE, HOLD
 import { BakedFrameSource, VideoFrameSource } from "./frame-source.js";
 import { AudioVoice, applyElement, audioContext, claimAudio, clampVolume, elementPlan,
   loadAudioBuffer, mirrorOffset, releaseAudioClaim, releaseElement, reverseBuffer,
-  sustainForBuffer, reversedKey } from "./audio.js";
+  sustainForBuffer, reversedKey, waitForAudio, audibleWaiter } from "./audio.js";
 import { cumulativeTimes, clipStart, clipEnd, clampRate, clampDesync } from "./profiles.js";
+
+const AUDIO_RESYNC_SECONDS = 0.05;
 
 function easeInOut(t) {
   return t < 0.5 ? (2 * t * t) : (1 - Math.pow(-2 * t + 2, 2) / 2);
@@ -19,6 +21,10 @@ function frameAtTime(times, seconds) {
     else high = mid - 1;
   }
   return low;
+}
+
+function disguiseHolds(placeable) {
+  return !!globalThis.prDisguiseHoldsMesh?.(placeable);
 }
 
 function ramp(now, startedAt, ms, direction) {
@@ -53,6 +59,7 @@ export class AnimationController {
   #playFrom = 0;
   #playTo = 0;
   #originClock = 0;
+  #appliedPhase = 0;
   #lastTime = -1;
   #lockedId = null;
   #lockedClock = 0;
@@ -72,6 +79,7 @@ export class AnimationController {
   #startLoopClock = null;
   #startLockedAt = null;
   #startLockedRound = null;
+  #startFade = null;
   #pendingShow = null;
   #clockOffset = 0;
   #reversed = false;
@@ -88,6 +96,8 @@ export class AnimationController {
   #originalTexture = null;
   #voice = null;
   #audioHeld = false;
+  #audioEpoch = 0;
+  #audioAttaching = null;
   #destroyed = false;
 
   onStateChange = null;
@@ -96,13 +106,14 @@ export class AnimationController {
     startLoopId = null, startIdle = null, startedClock = 0,
     startPaused = false, startReversed = null, startPlayhead = null,
     startShown = null, startLoopClock = null, startLockedAt = null, startLockedRound = null,
-    startEnded = false, startLoopShift = 0
+    startEnded = false, startLoopShift = 0, startFade = null, startPhase = 0
   } = {}) {
     this.#placeable = placeable;
     this.#profile = profile;
     this.#idle = (typeof startIdle === "boolean") ? startIdle : (profile?.playOn === START.trigger);
     this.#lockedId = startLoopId ?? null;
     this.#originClock = Number(startedClock) || 0;
+    this.#appliedPhase = this.#originClock ? (Number(startPhase) || 0) : 0;
     this.#startPaused = !!startPaused;
     this.#startReversed = (typeof startReversed === "boolean") ? startReversed : null;
     this.#startPlayhead = Number.isFinite(startPlayhead) ? Number(startPlayhead) : null;
@@ -112,6 +123,7 @@ export class AnimationController {
     this.#startLockedRound = Number.isFinite(startLockedRound) ? Number(startLockedRound) : null;
     this.#startEnded = !!startEnded;
     this.#startLoopShift = Number(startLoopShift) || 0;
+    this.#startFade = startFade;
   }
 
   get placeable() {
@@ -286,6 +298,7 @@ export class AnimationController {
     this.#enteredAt = now;
     this.#loopEnteredAt = now;
     if ( !this.#originClock ) this.#originClock = this.#now();
+    this.#spreadRun();
     if ( this.#lockedId ) {
       this.#lockedClock = this.#startLockedAt ?? this.#originClock;
       this.#lockedRound = this.#startLockedRound;
@@ -305,9 +318,21 @@ export class AnimationController {
       this.#pendingShow = this.#startShown ?? derived;
       if ( this.#pendingShow !== null ) this.#shownTime = this.#pendingShow;
     }
+    if ( this.#startFade ) {
+      const elapsed = Math.max(0, this.#serverNow() - this.#startFade.at);
+      const done = elapsed >= this.#startFade.ms;
+      if ( (this.#startFade.dir === "out") || !done ) {
+        this.#fade = { dir: this.#startFade.dir, startedAt: performance.now() - elapsed, ms: this.#startFade.ms };
+      }
+    }
     this.#quietenElement();
     this.#audioAttach().catch(err => moduleWarn("sound could not attach", err));
     return true;
+  }
+
+  persistStart() {
+    if ( this.#destroyed || this.#idle ) return;
+    this.#notify();
   }
 
   // Foundry rewrites these on every refresh
@@ -339,28 +364,36 @@ export class AnimationController {
     return this.#reversed ? mirrorOffset(seconds, span) : Math.max(0, Number(seconds) || 0);
   }
 
-  async #audioAttach() {
-    if ( this.#destroyed || !(this.#audioLevel > 0) ) return;
+  #audioAttach() {
+    if ( this.#audioAttaching ) return this.#audioAttaching;
+    const run = this.#audioAttachNow().finally(() => {
+      if ( this.#audioAttaching === run ) this.#audioAttaching = null;
+    });
+    this.#audioAttaching = run;
+    return run;
+  }
+
+  async #audioAttachNow() {
+    if ( this.#destroyed || this.#unheard || !(this.#audioLevel > 0) ) return;
     const key = this.#profile?.key;
     const src = this.#audioSrc;
     if ( !key || !src ) return;
 
-    if ( !claimAudio(key, this.#ownerId) ) return;
+    if ( !claimAudio(key, this.#ownerId, this.#audioWaiter()) ) return;
     this.#audioHeld = true;
 
+    const epoch = this.#audioEpoch;
+    const current = () => !this.#destroyed && this.#audioHeld && (epoch === this.#audioEpoch);
     const buffer = await loadAudioBuffer(key, src);
-    if ( this.#destroyed || !buffer ) return;
+    if ( !current() || !buffer ) return;
     const ctx = await audioContext();
-    if ( this.#destroyed || !ctx ) return;
+    if ( !current() || !ctx ) return;
 
+    this.#voice?.destroy();
+    this.#voice = null;
     this.#audioVoiceFor(ctx, src, buffer);
     if ( !this.#voice || this.#idle || this.#ended || this.#paused || this.#atPause ) return;
-    this.#audioStart(this.#shownTime, this.#audioIntended);
-    const loop = this.lockedLoop;
-    if ( loop?.audio?.mode === LOOP_AUDIO.loop ) {
-      const range = sustainForBuffer(loop, this.#voice.duration, this.#reversed);
-      this.#voice.loopRange(range.from, range.to);
-    }
+    this.#audioResume(this.#shownTime);
   }
 
   #audioVoiceFor(ctx, src, buffer) {
@@ -374,23 +407,38 @@ export class AnimationController {
   async #audioFlip() {
     if ( !this.#voice ) return;
     const wanted = this.#reversed;
-    const at = this.#shownTime;
     const src = this.#audioSrc;
     if ( !src ) return;
+    const epoch = this.#audioEpoch;
     const buffer = await loadAudioBuffer(this.#profile?.key, src);
     const ctx = await audioContext();
-    if ( this.#destroyed || !buffer || !ctx ) return;
-    if ( this.#reversed !== wanted ) return;
+    if ( this.#destroyed || !buffer || !ctx || !this.#voice ) return;
+    if ( (this.#reversed !== wanted) || (epoch !== this.#audioEpoch) ) return;
+    const from = this.#voice.volume;
     this.#voice.destroy();
     this.#voice = null;
     this.#audioVoiceFor(ctx, src, buffer);
-    if ( this.#voice && !this.#idle && !this.#ended && !this.#paused && !this.#atPause ) this.#audioStart(at);
+    if ( this.#voice && !this.#idle && !this.#ended && !this.#paused && !this.#atPause ) this.#audioResume(this.#shownTime, from);
   }
 
-  #audioStart(seconds, volume = this.#audioLevel) {
+  #audioStart(seconds, volume = this.fadedOut ? 0 : this.#audioLevel) {
     if ( !this.#voice ) return;
     const fade = (this.#profile?.audioIn !== false) ? (Number(this.#profile?.enter?.ms) || 0) : 0;
     this.#voice.start(this.#audioOffset(seconds), { volume, fadeMs: fade });
+  }
+
+  #audioResume(seconds, from = this.#voice?.volume) {
+    if ( !this.#voice ) return;
+    const volume = this.fadedOut ? 0 : this.#audioIntended;
+    const left = this.#fade ? this.#fade.ms - (performance.now() - this.#fade.startedAt) : 0;
+    if ( left > 0 ) this.#voice.start(this.#audioOffset(seconds), { volume, fadeMs: left, from });
+    else this.#audioStart(seconds, volume);
+    const loop = this.lockedLoop;
+    if ( loop?.audio?.mode === LOOP_AUDIO.loop ) {
+      const range = sustainForBuffer(loop, this.#voice.duration, this.#reversed);
+      this.#voice.loopRange(range.from, range.to);
+    }
+    if ( !loop ) this.#audioArmRun();
   }
 
   get #atPause() {
@@ -399,11 +447,12 @@ export class AnimationController {
 
   #audioEnterLoop(loop) {
     if ( !this.#voice || !loop ) return;
+    this.#voice.clearLoop();
     if ( loop.mode === LOOP_MODE.pause ) return this.#audioStop({ faded: true });
     const mode = loop.audio?.mode ?? LOOP_AUDIO.follow;
     if ( mode === LOOP_AUDIO.silent ) return this.#voice.level(0, Number(loop.enter?.ms) || 0);
     if ( mode === LOOP_AUDIO.duck ) {
-      return this.#voice.level(this.#audioLevel * clampVolume(loop.audio?.level ?? 1),
+      return this.#audioLevelTo(this.#audioLevel * clampVolume(loop.audio?.level ?? 1),
         Number(loop.enter?.ms) || 0);
     }
     if ( mode !== LOOP_AUDIO.loop ) return;
@@ -414,13 +463,13 @@ export class AnimationController {
   #audioLeaveLoop(loop) {
     if ( !this.#voice || !loop ) return;
     if ( loop.mode === LOOP_MODE.pause ) {
-      if ( !this.#paused ) this.#audioStart(loop.from);
+      if ( !this.#paused ) this.#audioResume(loop.from);
       return;
     }
     this.#voice.clearLoop();
     const mode = loop.audio?.mode ?? LOOP_AUDIO.follow;
     if ( (mode === LOOP_AUDIO.silent) || (mode === LOOP_AUDIO.duck) ) {
-      this.#voice.level(this.#audioLevel, Number(loop.exit?.ms) || 0);
+      this.#audioLevelTo(this.#audioLevel, Number(loop.exit?.ms) || 0);
     }
     if ( mode === LOOP_AUDIO.loop ) {
       this.#voice.spliceTo(this.#audioOffset(this.#reversed ? loop.from : loop.to),
@@ -431,8 +480,46 @@ export class AnimationController {
   #audioJump(seconds) {
     if ( !this.#voice ) return;
     this.#voice.clearLoop();
-    this.#voice.level(this.#audioLevel, 0);
+    this.#audioLevelTo(this.#audioLevel, 0);
     this.#voice.spliceTo(this.#audioOffset(seconds), { crossfadeMs: DEFAULTS.crossfadeMs });
+  }
+
+  #audioLevelTo(volume, ms = 0) {
+    if ( !this.fadedOut ) return this.#voice.level(volume, ms);
+    const left = this.#fade.ms - (performance.now() - this.#fade.startedAt);
+    return this.#voice.level(0, Math.max(0, left));
+  }
+
+  // loop on the audio clock to avoid waiting for frames
+  #audioArmRun() {
+    if ( !this.#voice?.playing || (this.#profile?.ended !== ENDED.restart) || this.lockedLoop ) return;
+    // real audio files can end a few milliseconds short
+    if ( (this.#voice.duration + AUDIO_RESYNC_SECONDS) < this.#playTo ) return;
+    const [from, to] = this.#audioRunRange();
+    this.#voice.loopRange(from, to);
+  }
+
+  #audioRunRange() {
+    const a = this.#audioOffset(this.#playFrom);
+    const b = this.#audioOffset(this.#playTo);
+    return [Math.min(a, b), Math.min(Math.max(a, b), this.#voice.duration)];
+  }
+
+  #audioRestart() {
+    if ( !this.#voice ) return;
+    const at = this.#runPoint();
+    if ( !this.#voice.looping || (this.#audioDrift(at) > AUDIO_RESYNC_SECONDS) ) this.#audioJump(at);
+    this.#audioArmRun();
+  }
+
+  // audio can loop sooner than the clips loop ends
+  #audioDrift(seconds) {
+    const position = this.#voice.position;
+    const [from, to] = this.#audioRunRange();
+    const span = to - from;
+    if ( !Number.isFinite(position) || !(span > 0) ) return Infinity;
+    const gap = Math.abs(position - this.#audioOffset(seconds)) % span;
+    return Math.min(gap, span - gap);
   }
 
   get #audioIntended() {
@@ -449,10 +536,48 @@ export class AnimationController {
     this.#voice.stop({ fadeMs: fade });
   }
 
+  get #audible() {
+    return !this.#destroyed && !this.#idle && !this.#ended && !this.#paused && !this.#atPause && !this.fadedOut;
+  }
+
+  #audioWaiter() {
+    return {
+      audible: () => this.#audible,
+      take: () => this.#audioAttach().catch(err => moduleWarn("sound could not attach", err)),
+      yieldAudio: () => this.#audioRecheck()
+    };
+  }
+
+  // core never plays token audio so check hidden tokens here
+  get #unheard() {
+    const doc = this.#placeable?.document;
+    return (doc?.documentName === "Token") && !!doc.hidden && !game.user.isGM;
+  }
+
+  visibilityChanged() {
+    if ( this.#destroyed ) return;
+    if ( this.#unheard ) this.#audioRelease();
+    else this.#audioRecheck();
+  }
+
+  #audioRecheck() {
+    const key = this.#profile?.key;
+    if ( this.#destroyed || this.#unheard || !key || !this.#audioSrc || !(this.#audioLevel > 0) ) return;
+    if ( this.#audioHeld ) {
+      if ( this.#audible || !audibleWaiter(key) ) return;
+      this.#audioRelease();
+      waitForAudio(key, this.#ownerId, this.#audioWaiter());
+    } else if ( this.#audible ) {
+      this.#audioAttach().catch(err => moduleWarn("sound could not attach", err));
+    }
+  }
+
   #audioRelease() {
+    this.#audioEpoch++;
+    this.#audioAttaching = null;
     this.#voice?.destroy();
     this.#voice = null;
-    if ( this.#audioHeld ) releaseAudioClaim(this.#profile?.key, this.#ownerId);
+    releaseAudioClaim(this.#profile?.key, this.#ownerId);
     this.#audioHeld = false;
   }
 
@@ -460,7 +585,9 @@ export class AnimationController {
     if ( !texture || !this.#placeable ) return;
     if ( !this.#originalTexture ) this.#originalTexture = this.#placeable.texture ?? null;
     this.#placeable.texture = texture;
-    if ( this.#placeable.mesh ) this.#placeable.mesh.texture = texture;
+    if ( !this.#placeable.mesh ) return;
+    if ( disguiseHolds(this.#placeable) ) globalThis.prSetRealTexture(this.#placeable, texture);
+    else this.#placeable.mesh.texture = texture;
   }
 
   reassert() {
@@ -479,6 +606,7 @@ export class AnimationController {
       ended: this.#ended,
       // use server time or late joiners run ahead
       startedClock: this.#originClock + (this.#serverNow() - this.#now()),
+      runPhase: this.#appliedPhase,
       paused: this.#paused,
       reversed: this.#reversed,
       playhead: this.playhead,
@@ -486,8 +614,12 @@ export class AnimationController {
       loopClock: loop ? this.#clipElapsed(this.#lockedClock) : null,
       lockedAt: loop ? this.#lockedClock + (this.#serverNow() - this.#now()) : null,
       lockedRound: loop ? this.#lockedRound : null,
-      loopShift: loop ? this.#loopShift : null
+      loopShift: loop ? this.#loopShift : null,
+      fade: this.#fade
+        ? { dir: this.#fade.dir, at: this.#serverNow() - (performance.now() - this.#fade.startedAt), ms: this.#fade.ms }
+        : null
     });
+    this.#audioRecheck();
   }
 
   play() {
@@ -504,8 +636,11 @@ export class AnimationController {
     this.#leavingLoop = null;
     this.#released.clear();
     this.#originClock = this.#now();
+    this.#appliedPhase = 0;
+    this.#spreadRun();
     this.#enteredAt = now;
-    this.#audioStart(this.#playFrom);
+    this.#audioStart(this.#appliedPhase ? this.#runPoint() : this.#playFrom);
+    this.#audioArmRun();
     this.#notify();
     return true;
   }
@@ -549,6 +684,7 @@ export class AnimationController {
     const back = this.#reversed;
     this.#lastTime = back ? loop.from : loop.to;
     this.#lockedId = null;
+    if ( (loop.mode === LOOP_MODE.pause) || (loop.audio?.mode === LOOP_AUDIO.loop) ) this.#audioArmRun();
     this.#leavingLoop = loop;
     this.#loopLeftAt = performance.now();
     this.#originClock = this.#clockFor(this.#elapsedFor(back ? loop.from : loop.to));
@@ -607,8 +743,9 @@ export class AnimationController {
     this.#lockedId = null;
     this.#leavingLoop = null;
     this.#lastTime = -1;
-    this.#originClock += (span / this.#rate) * 1000;
-    this.#audioJump(this.#reversed ? this.#playTo : this.#playFrom);
+    const pass = (span / this.#rate) * 1000;
+    this.#originClock += Math.max(1, Math.floor((this.#now() - this.#originClock) / pass)) * pass;
+    this.#audioRestart();
     return true;
   }
 
@@ -638,18 +775,22 @@ export class AnimationController {
         this.setPaused(false);
         return true;
       case ACTION.reverse:
-        this.setReversed(!this.#reversed);
+        this.setReversed(typeof payload.reversed === "boolean" ? payload.reversed : !this.#reversed);
         return true;
       case ACTION.fadeToggle:
         return this.command(this.#fade?.dir === "out" ? ACTION.fadeIn : ACTION.fadeOut);
       case ACTION.fadeOut:
+        if ( this.#fade?.dir === "out" ) return true;
         this.#fade = { dir: "out", startedAt: performance.now(), ms: this.#fadeMs() };
         this.#voice?.level(0, this.#fade.ms);
+        this.#notify();
         return true;
       case ACTION.fadeIn:
+        if ( this.#fade?.dir !== "out" ) return true;
         this.setPaused(false);
         this.#fade = { dir: "in", startedAt: performance.now(), ms: this.#fadeMs() };
         this.#voice?.level(this.#audioIntended, this.#fade.ms);
+        this.#notify();
         return true;
       default:
         return false;
@@ -667,7 +808,7 @@ export class AnimationController {
     else this.#clockOffset += now - this.#pausedAt;
     this.#paused = paused;
     if ( paused ) this.#audioStop();
-    else if ( !this.#atPause ) this.#audioStart(this.#shownTime);
+    else if ( !this.#atPause ) this.#audioResume(this.#shownTime);
     this.#notify();
   }
 
@@ -797,6 +938,17 @@ export class AnimationController {
     const spread = clampDesync(this.#profile?.desync);
     if ( spread <= 0 ) return 0;
     return this.#phaseSeed() * spread * period;
+  }
+
+  #runPhase() {
+    if ( (this.#profile?.ended !== ENDED.restart) || this.loops.length ) return 0;
+    return this.#phaseOffset(this.#playTo - this.#playFrom);
+  }
+
+  #spreadRun() {
+    const want = this.#runPhase();
+    this.#originClock -= ((want - this.#appliedPhase) / this.#rate) * 1000;
+    this.#appliedPhase = want;
   }
 
   get #rate() {
@@ -988,7 +1140,10 @@ export class AnimationController {
         mesh.alpha = this.#base.alpha;
         if ( "unoccludedAlpha" in mesh ) mesh.unoccludedAlpha = this.#base.unoccludedAlpha;
         if ( mesh.scale ) mesh.scale.set(this.#base.scaleX, this.#base.scaleY);
-        if ( this.#originalTexture ) mesh.texture = this.#originalTexture;
+        if ( this.#originalTexture ) {
+          if ( disguiseHolds(this.#placeable) ) globalThis.prSetRealTexture(this.#placeable, this.#originalTexture);
+          else mesh.texture = this.#originalTexture;
+        }
       } catch (err) {
         moduleWarn("restore failed", err);
       }

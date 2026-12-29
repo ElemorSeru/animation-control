@@ -1,9 +1,10 @@
-import { MODULE_ID, SETTINGS, FLAGS, ACTION, KIND, localize, moduleWarn } from "../constants.js";
+import { MODULE_ICON, MODULE_ID, SETTINGS, FLAGS, ACTION, KIND, localize, moduleWarn } from "../constants.js";
 import { appV2, handlebarsMixin, inViewedLevel } from "../compat.js";
 import { getAsset, behaviorOf, composeProfile } from "../profiles.js";
 import { currentSurfaces } from "../scene-surface.js";
 import { controllerFor, issueCommand, resolveProfile, allControllers } from "../placeables.js";
 import { getEntry } from "../catalog.js";
+import { isPrepared } from "../frame-source.js";
 import { kindForSource } from "../decode/index.js";
 import { buttonsFor } from "../hud.js";
 import { EditorApp } from "./editor-app.js";
@@ -33,8 +34,9 @@ export function sharedButtons(rows) {
   const ready = rows.filter(r => r.buttons.length);
   if ( ready.length < 2 ) return [];
 
-  const first = ready[0].buttons.filter(b => !b.payload);
-  return first.filter(spec => ready.every(row => row.buttons.some(b => b.action === spec.action)));
+  const kind = b => b.shared ?? b.action;
+  const first = ready[0].buttons.filter(b => b.shared || !b.payload);
+  return first.filter(spec => ready.every(row => row.buttons.some(b => kind(b) === kind(spec))));
 }
 
 export function readView(saved) {
@@ -61,11 +63,11 @@ export class ControllerResetMenu extends appV2() {
 export class ControllerApp extends handlebarsMixin()(appV2()) {
   static DEFAULT_OPTIONS = {
     id: "animation-control-controller",
-    classes: ["animation-control", "ac-controller"],
+    classes: ["animation-control", "ac-controller", "themed", "theme-dark"],
     tag: "div",
     window: {
       title: `${MODULE_ID}.Controller.Title`,
-      icon: "fa-solid fa-sliders",
+      icon: MODULE_ICON,
       resizable: true,
       minimizable: true
     },
@@ -90,7 +92,7 @@ export class ControllerApp extends handlebarsMixin()(appV2()) {
     }
   };
 
-  static PARTS = { body: { template: TEMPLATE } };
+  static PARTS = { body: { template: TEMPLATE, scrollable: [".ac-scene-chips"] } };
 
   static #instance = null;
   #rows = [];
@@ -180,7 +182,7 @@ export class ControllerApp extends handlebarsMixin()(appV2()) {
 
   #state(configured, src, controller) {
     const asset = src ? getAsset(src) : null;
-    const state = (asset?.baked && configured) ? "ready" : (asset?.baked ? "unconfigured" : "unprepared");
+    const state = (isPrepared(asset) && configured) ? "ready" : (isPrepared(asset) ? "unconfigured" : "unprepared");
     const paused = (state === "ready") && !!controller?.paused;
     return {
       state,
@@ -370,15 +372,14 @@ export class ControllerApp extends handlebarsMixin()(appV2()) {
     }
   }
 
-  async #run(rows, spec) {
-    for ( const row of rows ) {
-      try {
-        await issueCommand(row.placeable, spec.action, spec.payload ?? {});
-      } catch (err) {
-        moduleWarn("controller command failed", err);
-      }
-    }
+  static async #send(placeables, action, payload = {}) {
+    await Promise.all(placeables.map(placeable => issueCommand(placeable, action, payload)
+      .catch(err => moduleWarn("controller command failed", err))));
     ControllerApp.refresh();
+  }
+
+  async #run(rows, spec) {
+    await ControllerApp.#send(rows.map(row => row.placeable), spec.action, spec.payload ?? {});
   }
 
   async #saveView(patch) {
@@ -394,15 +395,8 @@ export class ControllerApp extends handlebarsMixin()(appV2()) {
 
   async #groupCommand(target, action) {
     const type = target.closest("[data-group]")?.dataset.group;
-    for ( const row of this.#allRows ) {
-      if ( (row.type !== type) || !resolveProfile(row.placeable) ) continue;
-      try {
-        await issueCommand(row.placeable, action);
-      } catch (err) {
-        moduleWarn("group command failed", err);
-      }
-    }
-    ControllerApp.refresh();
+    const rows = this.#allRows.filter(row => (row.type === type) && resolveProfile(row.placeable));
+    await ControllerApp.#send(rows.map(row => row.placeable), action);
   }
 
   // Canvas only controls on its active layer
@@ -461,7 +455,7 @@ export class ControllerApp extends handlebarsMixin()(appV2()) {
     let applied = 0;
     for ( const row of others ) {
       const doc = row.placeable.document;
-      if ( !getAsset(doc.texture?.src)?.baked ) continue;
+      if ( !isPrepared(getAsset(doc.texture?.src)) ) continue;
       try {
         await doc.setFlag(MODULE_ID, FLAGS.profile, behaviorOf(composeProfile(doc.texture.src, behavior)));
         applied++;
@@ -534,16 +528,8 @@ export class ControllerApp extends handlebarsMixin()(appV2()) {
   }
 
   static async #sceneWide(action) {
-    for ( const controller of allControllers() ) {
-      const placeable = controller.placeable;
-      if ( !placeable || !resolveProfile(placeable) ) continue;
-      try {
-        await issueCommand(placeable, action);
-      } catch (err) {
-        moduleWarn("scene command failed", err);
-      }
-    }
-    ControllerApp.refresh();
+    const placeables = [...allControllers()].map(controller => controller.placeable).filter(placeable => placeable && resolveProfile(placeable));
+    await ControllerApp.#send(placeables, action);
   }
 
   async _preClose(options) {

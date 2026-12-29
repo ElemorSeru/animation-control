@@ -21,6 +21,27 @@ export function sheetUrl(baked) {
   return baked.bakedAt ? `${baked.path}?v=${baked.bakedAt}` : baked.path;
 }
 
+const lostSheets = new Set();
+
+export function isPrepared(asset) {
+  return !!asset?.baked && !lostSheets.has(asset.baked.path);
+}
+
+export async function findLostSheets(assets) {
+  const paths = [...new Set(assets.map(asset => asset?.baked?.path).filter(Boolean))];
+  let changed = false;
+  for ( let i = 0; i < paths.length; i += 20 ) {
+    await Promise.all(paths.slice(i, i + 20).map(async path => {
+      const gone = await fetch(path, { method: "HEAD" }).then(res => res.status === 404, () => null);
+      if ( gone === null || gone === lostSheets.has(path) ) return;
+      changed = true;
+      if ( gone ) lostSheets.add(path);
+      else lostSheets.delete(path);
+    }));
+  }
+  return changed;
+}
+
 export function loadSheetImage(url) {
   const hit = imageCache.get(url);
   if ( hit ) {
@@ -67,6 +88,7 @@ export class BakedFrameSource {
   #ctx = null;
   #texture = null;
   #current = -1;
+  #blend = null;
 
   constructor(baked) {
     this.#baked = baked;
@@ -132,15 +154,20 @@ export class BakedFrameSource {
     this.#drawFrame(clamped);
     this.#texture.baseTexture.update();
     this.#current = clamped;
+    this.#blend = null;
   }
 
   setBlendedFrame(fromIndex, toIndex, mix) {
     if ( !this.#texture ) return;
+    const amount = Math.max(0, Math.min(mix, 1));
+    const key = `${Math.round(fromIndex)}:${Math.round(toIndex)}:${Math.round(amount * 255)}`;
+    if ( key === this.#blend ) return;
     this.#ctx.clearRect(0, 0, this.#canvas.width, this.#canvas.height);
     this.#drawFrame(fromIndex, 1);
-    this.#drawFrame(toIndex, Math.max(0, Math.min(mix, 1)));
+    this.#drawFrame(toIndex, amount);
     this.#texture.baseTexture.update();
     this.#current = -1;
+    this.#blend = key;
   }
 
   destroy() {

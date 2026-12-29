@@ -1,5 +1,5 @@
-import { MODULE_ID, FLAGS, ACTION, LOOP_MODE, SEAM, ENGAGE, RELEASE, HOLD, START, IDLE, ENDED, LOOP_AUDIO, AUDIO_STATE, DEFAULTS, RATE, localize, moduleWarn } from "../constants.js";
-import { appV2, handlebarsMixin } from "../compat.js";
+import { MODULE_ICON, MODULE_ID, FLAGS, ACTION, LOOP_MODE, SEAM, ENGAGE, RELEASE, HOLD, START, IDLE, ENDED, LOOP_AUDIO, AUDIO_STATE, DEFAULTS, RATE, localize, moduleWarn } from "../constants.js";
+import { appV2, handlebarsMixin, dialogV2, dialogWindow, escapeHtml } from "../compat.js";
 import { loadSheetImage, sheetUrl } from "../frame-source.js";
 import { clampVolume, inspectAudio, maxBufferSeconds, sustainOf, swallowsMarker } from "../audio.js";
 import { makeSignatureExtractor, findLoops, seamScore, scoreLabelKey, suggestBlendFrames, buildSeamCache } from "../analysis.js";
@@ -36,9 +36,9 @@ const RELEASE_TONE = {
 export class EditorApp extends handlebarsMixin()(appV2()) {
   static DEFAULT_OPTIONS = {
     id: "animation-control-editor",
-    classes: ["animation-control", "ac-editor"],
+    classes: ["animation-control", "ac-editor", "themed", "theme-dark"],
     tag: "div",
-    window: { title: `${MODULE_ID}.Editor.Title`, icon: "fa-solid fa-sliders", resizable: true },
+    window: { title: `${MODULE_ID}.Editor.Title`, icon: MODULE_ICON, resizable: true },
     position: { width: 1080, height: 820 },
     actions: {
       analyze: EditorApp.#onAnalyze,
@@ -97,7 +97,7 @@ export class EditorApp extends handlebarsMixin()(appV2()) {
     const src = target?.isSurface ? target.src : target?.texture?.src;
     if ( !src ) return null;
     for ( const app of EditorApp.#open ) await app.close();
-    EditorApp.#open.clear();
+    if ( EditorApp.#open.size ) return null;
     const app = new EditorApp({
       doc: target?.isSurface ? null : target,
       surface: target?.isSurface ? target : null,
@@ -150,19 +150,24 @@ export class EditorApp extends handlebarsMixin()(appV2()) {
     loop.gotoId = others[0].id;
   }
 
-  async _prepareContext() {
-    await loadCatalog();
-    const stored = this.surface
+  #stored() {
+    return this.surface
       ? this.surface.behavior
       : this.doc?.getFlag(MODULE_ID, FLAGS.profile);
-    this.profile ??= composeProfile(this.src, stored ?? makeBehavior());
+  }
+
+  async _prepareContext() {
+    await loadCatalog();
+    this.profile ??= composeProfile(this.src, this.#stored() ?? makeBehavior());
     const entry = getEntry(this.src);
 
+    this.sheetMissing = false;
     if ( this.baked ) {
       try {
         await this.#ensureSheet();
       } catch (err) {
         moduleWarn("sheet load failed", err);
+        this.sheetMissing = true;
       }
     }
 
@@ -179,7 +184,8 @@ export class EditorApp extends handlebarsMixin()(appV2()) {
       src: this.src,
       entry,
       profile: this.profile,
-      prepared: !!this.baked,
+      prepared: !!this.baked && !this.sheetMissing,
+      sheetMissing: this.sheetMissing,
       busy: this.busy,
       candidates: this.candidates.map((c, i) => ({
         ...c,
@@ -369,7 +375,10 @@ export class EditorApp extends handlebarsMixin()(appV2()) {
 
     const root = this.element;
     root.dataset.background = this.previewBackground;
-    this.#bindControls(root);
+    const body = root.querySelector(".ac-editor-body");
+    const drawn = !body?.dataset.acBound;
+    if ( body ) body.dataset.acBound = "1";
+    if ( drawn ) this.#bindControls(root);
     enhanceSelects(root);
     for ( const selector of KEPT_SCROLL ) {
       const pane = root.querySelector(selector);
@@ -379,7 +388,7 @@ export class EditorApp extends handlebarsMixin()(appV2()) {
         pane.scrollTop = kept.top;
         pane.scrollLeft = kept.left;
       }
-      pane.addEventListener("scroll", () => {
+      if ( drawn ) pane.addEventListener("scroll", () => {
         this.paneScroll[selector] = { top: pane.scrollTop, left: pane.scrollLeft };
       }, { passive: true });
     }
@@ -395,6 +404,33 @@ export class EditorApp extends handlebarsMixin()(appV2()) {
       this.autoStarted = true;
       await this.#startRun(root);
     }
+  }
+
+  _onDetach(from, to) {
+    super._onDetach?.(from, to);
+    this.#afterMove();
+  }
+
+  _onAttach(from, to) {
+    super._onAttach?.(from, to);
+    this.#afterMove();
+  }
+
+  #afterMove() {
+    const root = this.element;
+    if ( !root ) return;
+    for ( const selector of KEPT_SCROLL ) {
+      const pane = root.querySelector(selector);
+      const kept = this.paneScroll[selector];
+      if ( !pane || !kept ) continue;
+      pane.scrollTop = kept.top;
+      pane.scrollLeft = kept.left;
+    }
+    const wrap = root.querySelector(".ac-timeline-wrap");
+    if ( wrap ) wrap.scrollLeft = this.timelineScrollLeft ?? 0;
+    if ( !this.rafHandle ) return;
+    this.#stopPreview();
+    this.#startPreview(root);
   }
 
   #bindControls(root) {
@@ -474,7 +510,12 @@ export class EditorApp extends handlebarsMixin()(appV2()) {
 
     root.querySelector("[data-field='name']")?.addEventListener("input", event => {
       const loop = this.selected;
-      if ( loop ) loop.name = event.currentTarget.value;
+      if ( !loop ) return;
+      loop.name = event.currentTarget.value;
+      const label = loop.name || localize(`Mode.${loop.mode}`);
+      for ( const el of root.querySelectorAll(`[data-segment='${loop.id}'] .ac-segment-label, [data-sustain='${loop.id}'] .ac-wave-region-label`) ) el.textContent = label;
+      const pause = root.querySelector(`[data-segment='${loop.id}'].ac-segment-pause`);
+      if ( pause ) pause.dataset.tooltip = escapeHtml(loop.name) || localize("Mode.pause");
     });
 
     root.querySelector("[data-field='holdMode']")?.addEventListener("change", event => {
@@ -645,6 +686,7 @@ export class EditorApp extends handlebarsMixin()(appV2()) {
 
     const duration = Math.max(0.001, this.duration);
     const rect = lane.getBoundingClientRect();
+    const view = lane.ownerDocument.defaultView;
     const startX = event.clientX;
     const origin = sustainOf(loop);
     const minSpan = duration / Math.max(1, this.frameCount);
@@ -663,12 +705,12 @@ export class EditorApp extends handlebarsMixin()(appV2()) {
       }
     };
     const onUp = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
+      view.removeEventListener("pointermove", onMove);
+      view.removeEventListener("pointerup", onUp);
       this.render({ parts: ["body"] });
     };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
+    view.addEventListener("pointermove", onMove);
+    view.addEventListener("pointerup", onUp);
   }
 
   #soundReason() {
@@ -771,6 +813,7 @@ export class EditorApp extends handlebarsMixin()(appV2()) {
     event.preventDefault();
     event.stopPropagation();
     const rect = layer.getBoundingClientRect();
+    const view = layer.ownerDocument.defaultView;
     const duration = Math.max(0.001, this.duration);
     const step = duration / Math.max(1, this.frameCount);
 
@@ -781,12 +824,12 @@ export class EditorApp extends handlebarsMixin()(appV2()) {
       this.#renderTrim(this.element);
     };
     const onUp = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
+      view.removeEventListener("pointermove", onMove);
+      view.removeEventListener("pointerup", onUp);
       this.render({ parts: ["body"] });
     };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
+    view.addEventListener("pointermove", onMove);
+    view.addEventListener("pointerup", onUp);
   }
 
   #renderLoops(lane) {
@@ -802,7 +845,7 @@ export class EditorApp extends handlebarsMixin()(appV2()) {
 
       if ( loop.mode === LOOP_MODE.pause ) {
         block.classList.add("ac-segment-pause");
-        block.dataset.tooltip = loop.name || localize("Mode.pause");
+        block.dataset.tooltip = escapeHtml(loop.name) || localize("Mode.pause");
         block.innerHTML = '<i class="fa-solid fa-pause" inert></i>';
         block.addEventListener("pointerdown", event => this.#dragLoop(event, loop, lane));
         lane.appendChild(block);
@@ -841,6 +884,7 @@ export class EditorApp extends handlebarsMixin()(appV2()) {
     const edge = event.target?.dataset?.edge ?? null;
     const duration = Math.max(0.001, this.duration);
     const rect = lane.getBoundingClientRect();
+    const view = lane.ownerDocument.defaultView;
     const startX = event.clientX;
     const originFrom = loop.from;
     const originTo = loop.to;
@@ -863,12 +907,12 @@ export class EditorApp extends handlebarsMixin()(appV2()) {
       }
     };
     const onUp = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
+      view.removeEventListener("pointermove", onMove);
+      view.removeEventListener("pointerup", onUp);
       this.render({ parts: ["body"] });
     };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
+    view.addEventListener("pointermove", onMove);
+    view.addEventListener("pointerup", onUp);
   }
 
   #paintGhost(root) {
@@ -897,8 +941,12 @@ export class EditorApp extends handlebarsMixin()(appV2()) {
     const ctx = canvas.getContext("2d");
     const seamCtx = seamCanvas?.getContext("2d") ?? null;
     const started = performance.now();
+    // a popup's animation frames use its own clock
+    const view = canvas.ownerDocument.defaultView;
+    this.rafView = view;
 
-    const tick = now => {
+    const tick = () => {
+      const now = performance.now();
       const hover = this.hoverCandidate;
       const loop = this.selected;
       const from = hover ? this.#indexToTime(hover.start) : (loop ? loop.from : clipStart(this.profile));
@@ -921,10 +969,10 @@ export class EditorApp extends handlebarsMixin()(appV2()) {
         if ( playhead.hidden === running ) playhead.hidden = !running;
         if ( running ) playhead.style.left = `${this.#pct(time)}%`;
       }
-      this.rafHandle = requestAnimationFrame(tick);
+      this.rafHandle = view.requestAnimationFrame(tick);
     };
 
-    this.rafHandle = requestAnimationFrame(tick);
+    this.rafHandle = view.requestAnimationFrame(tick);
   }
 
   #drawScrub(ctx, canvas, from, to, elapsedMs, mode) {
@@ -1062,7 +1110,7 @@ export class EditorApp extends handlebarsMixin()(appV2()) {
       button.type = "button";
       button.className = "ac-icon-button" + (spec.active ? " ac-icon-on" : "");
       button.dataset.tooltip = spec.tooltip;
-      button.setAttribute("aria-label", spec.tooltip);
+      button.setAttribute("aria-label", spec.label);
       const icon = document.createElement("i");
       icon.className = "fa-solid " + spec.icon;
       button.appendChild(icon);
@@ -1081,8 +1129,55 @@ export class EditorApp extends handlebarsMixin()(appV2()) {
   }
 
   #stopPreview() {
-    if ( this.rafHandle ) cancelAnimationFrame(this.rafHandle);
+    if ( this.rafHandle ) (this.rafView ?? window).cancelAnimationFrame(this.rafHandle);
     this.rafHandle = null;
+  }
+
+  #unsaved() {
+    if ( !this.profile ) return false;
+    const stored = behaviorOf(composeProfile(this.src, this.#stored() ?? makeBehavior()));
+    return JSON.stringify(behaviorOf(this.profile)) !== JSON.stringify(stored);
+  }
+
+  #asking = false;
+
+  async #settleEdits() {
+    const choice = await dialogV2().wait({
+      classes: ["animation-control", "ac-dialog", "themed", "theme-dark"],
+      window: { title: localize("Editor.UnsavedTitle"), icon: MODULE_ICON },
+      position: { width: 460 },
+      content: `<p>${escapeHtml(localize("Editor.UnsavedBody"))}</p>`,
+      rejectClose: false,
+      ...dialogWindow(this.element),
+      buttons: [
+        { action: "save", label: localize("Editor.Save"), default: true, callback: () => "save" },
+        { action: "discard", label: localize("Editor.Discard"), callback: () => "discard" },
+        { action: "stay", label: localize("Editor.KeepEditing"), callback: () => "stay" }
+      ]
+    }).finally(() => { this.#asking = false; });
+    if ( choice === "discard" ) return true;
+    if ( choice !== "save" ) return false;
+    await EditorApp.#onSave.call(this);
+    return !this.#unsaved();
+  }
+
+  async close(options = {}) {
+    // Escape can close the editor again while confirmation is open
+    if ( this.#asking ) return this;
+    if ( !this.#unsaved() ) return super.close(options);
+    this.#asking = true;
+    // closing a detached browser window removes the editor's window
+    const view = this.element?.ownerDocument?.defaultView;
+    const windowGone = !!this.window?.windowId && (!view || view.closed);
+    if ( !options.closeKey && !windowGone ) return (await this.#settleEdits()) ? super.close(options) : this;
+    // core's Escape opens the menu unless a window closed
+    await super.close(options);
+    EditorApp.#open.add(this);
+    this.#settleEdits().then(settled => {
+      if ( settled ) EditorApp.#open.delete(this);
+      else this.render(true);
+    });
+    return this;
   }
 
   async _preClose(options) {
@@ -1218,11 +1313,8 @@ export class EditorApp extends handlebarsMixin()(appV2()) {
 
   static async #onReset() {
     if ( !this.profile ) return;
-    this.profile.from = null;
-    this.profile.to = null;
-    this.profile.loops = [];
+    this.profile = composeProfile(this.src, this.#stored() ?? makeBehavior());
     this.selectedId = null;
-    this.candidates = [];
     await this.render({ parts: ["body"] });
   }
 
